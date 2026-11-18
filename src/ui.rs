@@ -6,7 +6,7 @@ use freya::{
 
 use crate::state::Settings;
 
-pub const ACCENT: Color = Color::from_rgb(247, 147, 26);
+pub const ACCENT: Color = Color::from_rgb(139, 92, 246);
 pub const POSITIVE: Color = Color::from_rgb(76, 200, 120);
 pub const NEGATIVE: Color = Color::from_rgb(235, 95, 95);
 
@@ -129,5 +129,70 @@ pub fn pill(text: impl Into<String>, color: Color) -> Rect {
                 .font_weight(FontWeight::BOLD)
                 .color(color)
                 .text(text.into()),
+        )
+}
+
+/// Pill showing the current connection state of the wallet.
+pub fn connection_label(status: &crate::wallet::Status, refreshing: bool) -> (Color, String) {
+    use crate::wallet::Status;
+    match status {
+        Status::Connecting => (ACCENT, "Connecting…".to_string()),
+        Status::Failed(_) => (NEGATIVE, "Offline".to_string()),
+        Status::Ready if refreshing => (ACCENT, "Syncing…".to_string()),
+        Status::Ready => (POSITIVE, "Synced".to_string()),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum PadKey {
+    Digit(u64),
+    DoubleZero,
+    Backspace,
+}
+
+pub const KEYPAD: [[PadKey; 3]; 4] = [
+    [PadKey::Digit(1), PadKey::Digit(2), PadKey::Digit(3)],
+    [PadKey::Digit(4), PadKey::Digit(5), PadKey::Digit(6)],
+    [PadKey::Digit(7), PadKey::Digit(8), PadKey::Digit(9)],
+    [PadKey::DoubleZero, PadKey::Digit(0), PadKey::Backspace],
+];
+
+pub fn keypad_button(key: PadKey, mut on_press: impl FnMut(PadKey) + 'static) -> Rect {
+    let colors = palette();
+    rect()
+        .width(Size::flex(1.))
+        .height(Size::px(52.))
+        .center()
+        .corner_radius(14.)
+        .background(colors.surface_secondary)
+        .on_press(move |_| on_press(key))
+        .child(match key {
+            PadKey::Digit(d) => label()
+                .font_size(22.)
+                .font_weight(FontWeight::BOLD)
+                .text(d.to_string())
+                .into_element(),
+            PadKey::DoubleZero => label()
+                .font_size(22.)
+                .font_weight(FontWeight::BOLD)
+                .text("00")
+                .into_element(),
+            PadKey::Backspace => icon(lucide::delete(), 24., colors.text_primary).into_element(),
+        })
+}
+
+/// A tinted message box for errors and results.
+pub fn banner(text: impl Into<String>, color: Color) -> Rect {
+    rect()
+        .width(Size::fill())
+        .padding(12.)
+        .corner_radius(12.)
+        .background(color.with_a(36))
+        .child(
+            paragraph()
+                .width(Size::fill())
+                .font_size(13.)
+                .color(color)
+                .span(text.into()),
         )
 }

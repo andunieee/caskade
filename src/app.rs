@@ -7,6 +7,7 @@ use freya::{
 use crate::{
     screens::*,
     state::Settings,
+    wallet::use_wallet_provider,
     ui::{
         ACCENT,
         icon,
@@ -24,27 +25,27 @@ pub fn wallet_theme(dark: bool) -> Theme {
     theme.colors = if dark {
         ColorsSheet {
             primary: ACCENT,
-            secondary: Color::from_rgb(120, 72, 14),
-            tertiary: Color::from_rgb(200, 110, 10),
-            background: Color::from_rgb(13, 13, 16),
-            surface_primary: Color::from_rgb(44, 44, 52),
-            surface_secondary: Color::from_rgb(30, 30, 36),
-            surface_tertiary: Color::from_rgb(22, 22, 27),
-            border: Color::from_rgb(42, 42, 50),
-            text_secondary: Color::from_rgb(150, 150, 162),
+            secondary: Color::from_rgb(76, 45, 140),
+            tertiary: Color::from_rgb(124, 77, 230),
+            background: Color::from_rgb(14, 12, 20),
+            surface_primary: Color::from_rgb(46, 42, 60),
+            surface_secondary: Color::from_rgb(30, 27, 42),
+            surface_tertiary: Color::from_rgb(22, 19, 31),
+            border: Color::from_rgb(46, 42, 60),
+            text_secondary: Color::from_rgb(156, 150, 172),
             text_highlight: ACCENT,
             ..DARK_COLORS
         }
     } else {
         ColorsSheet {
             primary: ACCENT,
-            secondary: Color::from_rgb(120, 72, 14),
-            tertiary: Color::from_rgb(200, 110, 10),
-            background: Color::from_rgb(246, 246, 248),
-            surface_primary: Color::from_rgb(225, 225, 232),
+            secondary: Color::from_rgb(76, 45, 140),
+            tertiary: Color::from_rgb(124, 77, 230),
+            background: Color::from_rgb(247, 245, 251),
+            surface_primary: Color::from_rgb(231, 226, 242),
             surface_secondary: Color::WHITE,
-            surface_tertiary: Color::from_rgb(238, 238, 242),
-            text_secondary: Color::from_rgb(105, 105, 118),
+            surface_tertiary: Color::from_rgb(240, 237, 248),
+            text_secondary: Color::from_rgb(110, 103, 130),
             text_highlight: ACCENT,
             ..LIGHT_COLORS
         }
@@ -56,6 +57,7 @@ pub fn app() -> impl IntoElement {
     use_init_theme(|| wallet_theme(true));
     let settings = use_state(Settings::default);
     use_provide_context(move || settings);
+    use_wallet_provider(settings);
 
     Router::<Route>::new(RouterConfig::default)
 }
@@ -68,8 +70,8 @@ pub enum Route {
         Home,
         #[route("/send", SendScreen)]
         Send,
-        #[route("/pay/:invoice", PayScreen)]
-        Pay { invoice: String },
+        #[route("/pay/:address", PayScreen)]
+        Pay { address: String },
         #[route("/receive", ReceiveScreen)]
         Receive,
         #[route("/internals", InternalsScreen)]

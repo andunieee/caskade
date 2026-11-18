@@ -8,15 +8,13 @@ use crate::{
     state::{
         Currency,
         Network,
+        Settings,
         Unit,
     },
+    storage,
     ui::*,
+    wallet::use_wallet,
 };
-
-const SEED_WORDS: [&str; 12] = [
-    "orbit", "velvet", "canyon", "lunar", "pepper", "hollow", "ticket", "amber", "dragon",
-    "silent", "meadow", "fossil",
-];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Dialog {
@@ -31,11 +29,12 @@ impl Component for SettingsScreen {
     fn render(&self) -> impl IntoElement {
         let mut settings = use_settings();
         let mut theme = use_theme();
+        let wallet = use_wallet();
         let mut dialog = use_state(|| None::<Dialog>);
         let s = settings.read().clone();
 
-        let server = use_state(|| s.server.clone());
-        let lsp = use_state(|| s.lsp.clone());
+        let mut ark_server = use_state(|| s.ark_server.clone());
+        let mut esplora = use_state(|| s.esplora.clone());
 
         rect()
             .expanded()
@@ -114,37 +113,47 @@ impl Component for SettingsScreen {
                                     .width(Size::fill())
                                     .child(setting_row(
                                         "Network",
-                                        "",
+                                        "Switches to the wallet's keys on that network",
                                         Select::new()
                                             .selected_item(s.network.to_string())
                                             .children(Network::ALL.map(|network| {
                                                 MenuItem::new()
                                                     .selected(s.network == network)
                                                     .on_press(move |_| {
-                                                        settings.write().network = network
+                                                        if settings.read().network == network {
+                                                            return;
+                                                        }
+                                                        storage::save_network(network);
+                                                        let current = settings.read().clone();
+                                                        let next = Settings {
+                                                            currency: current.currency,
+                                                            unit: current.unit,
+                                                            hide_balance: current.hide_balance,
+                                                            dark_mode: current.dark_mode,
+                                                            ..Settings::for_network(network)
+                                                        };
+                                                        ark_server.set(next.ark_server.clone());
+                                                        esplora.set(next.esplora.clone());
+                                                        settings.set(next);
                                                     })
                                                     .child(network.to_string())
                                             })),
                                     ))
                                     .child(divider())
                                     .child(text_setting(
-                                        "Electrum server",
-                                        server,
-                                        move |value| settings.write().server = value,
+                                        "Ark server",
+                                        ark_server,
+                                        move |value| {
+                                            settings.write().ark_server = value.trim().to_string()
+                                        },
                                     ))
                                     .child(divider())
                                     .child(text_setting(
-                                        "Lightning service provider",
-                                        lsp,
-                                        move |value| settings.write().lsp = value,
-                                    ))
-                                    .child(divider())
-                                    .child(setting_row(
-                                        "Route through Tor",
-                                        "Slower, more private",
-                                        Switch::new(WritableSetter::new(s.use_tor, move |tor| {
-                                            settings.write().use_tor = tor
-                                        })),
+                                        "Esplora server",
+                                        esplora,
+                                        move |value| {
+                                            settings.write().esplora = value.trim().to_string()
+                                        },
                                     )),
                             ))
                             .child(section(
@@ -157,13 +166,7 @@ impl Component for SettingsScreen {
                                         palette().text_primary,
                                         move || dialog.set(Some(Dialog::Seed)),
                                     ))
-                                    .child(divider())
-                                    .child(action_row(
-                                        lucide::file_key(),
-                                        "Export wallet descriptor",
-                                        palette().text_primary,
-                                        || {},
-                                    ))
+
                                     .child(divider())
                                     .child(action_row(
                                         lucide::trash_2(),
@@ -201,7 +204,7 @@ impl Component for SettingsScreen {
                         Dialog::Wipe => el
                             .child(PopupTitle::new("Wipe wallet?".to_string()))
                             .child(PopupContent::new().child(
-                                "This deletes all keys from this device. Make sure you have your recovery phrase.",
+                                "This deletes the recovery phrase from this device and creates a new empty wallet. Funds are lost unless you have written the phrase down.",
                             ))
                             .child(
                                 PopupButtons::new()
@@ -215,7 +218,13 @@ impl Component for SettingsScreen {
                                         Button::new()
                                             .expanded()
                                             .filled()
-                                            .on_press(move |_| dialog.set(None))
+                                            .on_press(move |_| {
+                                                if let Err(e) = storage::wipe() {
+                                                    log::error!("could not wipe wallet: {e}");
+                                                }
+                                                dialog.set(None);
+                                                wallet.reconnect();
+                                            })
                                             .child("Wipe"),
                                     ),
                             ),
@@ -282,10 +291,16 @@ fn action_row(bytes: Bytes, title: &'static str, color: Color, mut on_press: imp
 
 fn seed_grid() -> Rect {
     let colors = palette();
+    let phrase = match storage::load_or_create_mnemonic() {
+        Ok(mnemonic) => mnemonic.to_string(),
+        Err(error) => return rect().width(Size::fill()).child(label().color(NEGATIVE).text(error)),
+    };
+    let words: Vec<String> = phrase.split_whitespace().map(str::to_string).collect();
+
     rect()
         .width(Size::fill())
         .spacing(8.)
-        .children(SEED_WORDS.chunks(3).enumerate().map(|(row, words)| {
+        .children(words.chunks(3).enumerate().map(|(row, words)| {
             rect()
                 .horizontal()
                 .width(Size::fill())
@@ -305,7 +320,7 @@ fn seed_grid() -> Rect {
                                 .color(colors.text_secondary)
                                 .text(format!("{}", row * 3 + col + 1)),
                         )
-                        .child(label().font_weight(FontWeight::BOLD).text(*word))
+                        .child(label().font_weight(FontWeight::BOLD).text(word.clone()))
                 }))
         }))
 }

@@ -9,172 +9,19 @@ use qrcode::{
 };
 
 use crate::{
-    mock,
+    format::shorten,
     ui::*,
+    wallet::use_wallet,
 };
 
-const MAX_DIGITS: usize = 10;
-const PRESETS: [u64; 4] = [1_000, 5_000, 21_000, 100_000];
-
-#[derive(PartialEq)]
-pub struct ReceiveScreen;
-
-impl Component for ReceiveScreen {
-    fn render(&self) -> impl IntoElement {
-        let amount = use_state(|| 0u64);
-        let invoice = use_state(|| None::<String>);
-
-        rect().expanded().child(match invoice.read().clone() {
-            Some(code) => InvoiceView {
-                amount: amount(),
-                invoice: code,
-                on_reset: invoice,
-            }
-            .into_element(),
-            None => AmountPicker { amount, invoice }.into_element(),
-        })
-    }
-}
-
-#[derive(PartialEq)]
-struct AmountPicker {
-    amount: State<u64>,
-    invoice: State<Option<String>>,
-}
-
-impl Component for AmountPicker {
-    fn render(&self) -> impl IntoElement {
-        let settings = use_settings();
-        let (unit, currency) = {
-            let s = settings.read();
-            (s.unit, s.currency)
-        };
-        let colors = palette();
-        let mut amount = self.amount;
-        let mut invoice = self.invoice;
-        let value = amount();
-
-        let press_key = move |key: Key| {
-            let current = amount();
-            let next = match key {
-                Key::Digit(d) if current.to_string().len() < MAX_DIGITS => current * 10 + d,
-                Key::DoubleZero if current.to_string().len() + 2 <= MAX_DIGITS => current * 100,
-                Key::Backspace => current / 10,
-                _ => current,
-            };
-            amount.set_if_modified(next);
-        };
-
-        rect()
-            .expanded()
-            .content(Content::flex())
-            .child(page_header("Receive", false))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::flex(1.))
-                    .center()
-                    .spacing(6.)
-                    .child(
-                        label()
-                            .font_size(44.)
-                            .font_weight(FontWeight::BOLD)
-                            .color(if value == 0 {
-                                colors.text_placeholder
-                            } else {
-                                colors.text_primary
-                            })
-                            .text(mock::format_amount(value as i64, unit)),
-                    )
-                    .child(
-                        label()
-                            .color(colors.text_secondary)
-                            .text(format!("≈ {}", mock::format_fiat(value as i64, currency))),
-                    )
-                    .child(
-                        rect()
-                            .horizontal()
-                            .spacing(8.)
-                            .margin((14., 0., 0., 0.))
-                            .children(PRESETS.map(|preset| {
-                                Chip::new()
-                                    .selected(value == preset)
-                                    .on_press(move |_| amount.set(preset))
-                                    .child(format!("{}k", preset / 1000))
-                            })),
-                    ),
-            )
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .padding((0., 16., 16., 16.))
-                    .spacing(8.)
-                    .children(KEYPAD.map(|row| {
-                        rect()
-                            .horizontal()
-                            .width(Size::fill())
-                            .content(Content::flex())
-                            .spacing(8.)
-                            .children(row.map(|key| keypad_button(key, press_key)))
-                    }))
-                    .child(
-                        rect().width(Size::fill()).padding((8., 0., 0., 0.)).child(
-                            Button::new()
-                                .expanded()
-                                .width(Size::fill())
-                                .filled()
-                                .on_press(move |_| invoice.set(Some(mock::random_invoice(amount()))))
-                                .child(if value == 0 {
-                                    "Create invoice (any amount)"
-                                } else {
-                                    "Create invoice"
-                                }),
-                        ),
-                    ),
-            )
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
-enum Key {
-    Digit(u64),
-    DoubleZero,
-    Backspace,
-}
-
-const KEYPAD: [[Key; 3]; 4] = [
-    [Key::Digit(1), Key::Digit(2), Key::Digit(3)],
-    [Key::Digit(4), Key::Digit(5), Key::Digit(6)],
-    [Key::Digit(7), Key::Digit(8), Key::Digit(9)],
-    [Key::DoubleZero, Key::Digit(0), Key::Backspace],
-];
-
-fn keypad_button(key: Key, mut on_press: impl FnMut(Key) + 'static) -> Rect {
-    let colors = palette();
-    rect()
-        .width(Size::flex(1.))
-        .height(Size::px(52.))
-        .center()
-        .corner_radius(14.)
-        .background(colors.surface_secondary)
-        .on_press(move |_| on_press(key))
-        .child(match key {
-            Key::Digit(d) => label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text(d.to_string())
-                .into_element(),
-            Key::DoubleZero => label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text("00")
-                .into_element(),
-            Key::Backspace => icon(lucide::delete(), 24., colors.text_primary).into_element(),
-        })
+enum Kind {
+    Ark,
+    Deposit,
 }
 
 fn qr_svg(data: &str) -> Option<Bytes> {
-    let code = QrCode::new(data.to_uppercase().as_bytes()).ok()?;
+    let code = QrCode::new(data.as_bytes()).ok()?;
     let image = code
         .render::<svg::Color>()
         .quiet_zone(true)
@@ -185,29 +32,26 @@ fn qr_svg(data: &str) -> Option<Bytes> {
 }
 
 #[derive(PartialEq)]
-struct InvoiceView {
-    amount: u64,
-    invoice: String,
-    on_reset: State<Option<String>>,
-}
+pub struct ReceiveScreen;
 
-impl Component for InvoiceView {
+impl Component for ReceiveScreen {
     fn render(&self) -> impl IntoElement {
-        let settings = use_settings();
-        let mut copied = use_state(|| false);
-        let unit = settings.read().unit;
+        let wallet = use_wallet();
+        let mut kind = use_state(|| Kind::Ark);
+        let snapshot = wallet.snapshot();
         let colors = palette();
-        let mut on_reset = self.on_reset;
-        let invoice = self.invoice.clone();
-        let short = format!(
-            "{}…{}",
-            &self.invoice[..14],
-            &self.invoice[self.invoice.len() - 10..]
-        );
-        let qr = use_memo({
-            let invoice = self.invoice.clone();
-            move || qr_svg(&invoice)
-        });
+
+        let (address, hint) = match (kind(), &snapshot) {
+            (_, None) => (None, "Waiting for the wallet to connect…"),
+            (Kind::Ark, Some(s)) => (
+                Some(s.ark_address.clone()),
+                "Share this address to receive offchain payments from any Ark wallet.",
+            ),
+            (Kind::Deposit, Some(s)) => (
+                Some(s.boarding_address.clone()),
+                "Bitcoin sent here is on-chain. Once confirmed, settle it from the Internals tab to move it into Ark.",
+            ),
+        };
 
         ScrollView::new()
             .width(Size::fill())
@@ -220,81 +64,104 @@ impl Component for InvoiceView {
                     .spacing(16.)
                     .cross_align(Alignment::center())
                     .child(
-                        rect()
-                            .padding(14.)
-                            .corner_radius(24.)
-                            .background(Color::WHITE)
-                            .map(qr.read().clone(), |el, bytes| {
-                                el.child(
-                                    SvgViewer::new((self.invoice.clone(), bytes))
-                                        .width(Size::px(260.))
-                                        .height(Size::px(260.)),
-                                )
-                            }),
-                    )
-                    .child(
-                        label()
-                            .font_size(28.)
-                            .font_weight(FontWeight::BOLD)
-                            .text(if self.amount == 0 {
-                                "Any amount".to_string()
-                            } else {
-                                mock::format_amount(self.amount as i64, unit)
-                            }),
-                    )
-                    .child(
-                        rect()
-                            .horizontal()
-                            .spacing(6.)
-                            .cross_align(Alignment::center())
-                            .child(icon(lucide::clock(), 14., colors.text_secondary))
+                        SegmentedButton::new()
                             .child(
-                                label()
-                                    .font_size(13.)
-                                    .color(colors.text_secondary)
-                                    .text("Expires in 60 minutes · Waiting for payment"),
+                                ButtonSegment::new()
+                                    .selected(kind() == Kind::Ark)
+                                    .on_press(move |_| kind.set(Kind::Ark))
+                                    .child("Ark"),
+                            )
+                            .child(
+                                ButtonSegment::new()
+                                    .selected(kind() == Kind::Deposit)
+                                    .on_press(move |_| kind.set(Kind::Deposit))
+                                    .child("On-chain deposit"),
                             ),
                     )
+                    .map(address, |el, address| el.child(AddressView { address }))
                     .child(
-                        rect()
-                            .horizontal()
+                        paragraph()
                             .width(Size::fill())
-                            .content(Content::flex())
-                            .cross_align(Alignment::center())
-                            .spacing(10.)
-                            .padding((12., 14.))
-                            .corner_radius(14.)
-                            .background(colors.surface_secondary)
-                            .on_press(move |_| {
-                                let _ = Clipboard::set(invoice.clone());
-                                let _ = Clipboard::set_primary(invoice.clone());
-                                copied.set(true);
-                            })
-                            .child(
-                                label()
-                                    .width(Size::flex(1.))
-                                    .font_size(13.)
-                                    .max_lines(1)
-                                    .text(short),
-                            )
-                            .child(icon(
-                                if copied() {
-                                    lucide::check()
-                                } else {
-                                    lucide::copy()
-                                },
-                                18.,
-                                if copied() { POSITIVE } else { ACCENT },
-                            )),
-                    )
-                    .child(
-                        Button::new()
-                            .expanded()
-                            .width(Size::fill())
-                            .outline()
-                            .on_press(move |_| on_reset.set(None))
-                            .child("New invoice"),
+                            .font_size(13.)
+                            .color(colors.text_secondary)
+                            .text_align(TextAlign::Center)
+                            .span(hint),
                     ),
+            )
+    }
+}
+
+#[derive(PartialEq)]
+struct AddressView {
+    address: String,
+}
+
+impl Component for AddressView {
+    fn render(&self) -> impl IntoElement {
+        let mut copied = use_state(|| false);
+        let colors = palette();
+        let address = self.address.clone();
+        let qr = use_memo({
+            let address = self.address.clone();
+            move || qr_svg(&address)
+        });
+
+        rect()
+            .width(Size::fill())
+            .spacing(16.)
+            .cross_align(Alignment::center())
+            .child(
+                rect()
+                    .padding(14.)
+                    .corner_radius(24.)
+                    .background(Color::WHITE)
+                    .map(qr.read().clone(), |el, bytes| {
+                        el.child(
+                            SvgViewer::new((self.address.clone(), bytes))
+                                .width(Size::px(260.))
+                                .height(Size::px(260.)),
+                        )
+                    }),
+            )
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .content(Content::flex())
+                    .cross_align(Alignment::center())
+                    .spacing(10.)
+                    .padding((12., 14.))
+                    .corner_radius(14.)
+                    .background(colors.surface_secondary)
+                    .on_press(move |_| {
+                        let _ = Clipboard::set(address.clone());
+                        let _ = Clipboard::set_primary(address.clone());
+                        copied.set(true);
+                    })
+                    .child(
+                        label()
+                            .width(Size::flex(1.))
+                            .font_size(13.)
+                            .max_lines(1)
+                            .text(shorten(&self.address, 16, 10)),
+                    )
+                    .child(icon(
+                        if copied() {
+                            lucide::check()
+                        } else {
+                            lucide::copy()
+                        },
+                        18.,
+                        if copied() { POSITIVE } else { ACCENT },
+                    )),
+            )
+            .child(
+                SelectableText::new()
+                    .width(Size::fill())
+                    .font_size(12.)
+                    .font_family("monospace")
+                    .color(colors.text_secondary)
+                    .span(self.address.clone()),
             )
     }
 }

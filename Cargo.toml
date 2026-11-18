@@ -12,15 +12,27 @@ freya = { path = "../freya/crates/freya", features = [
 ] }
 freya-winit = { path = "../freya/crates/freya-winit" }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-fastrand = "2"
 async-io = "2"
 log = "0.4"
+ark-client = "0.12.1"
+ark-core = "0.12.1"
+ark-bdk-wallet = "0.12.1"
+bitcoin = "0.32.7"
+esplora-client = { version = "0.11", default-features = false, features = ["async", "async-https", "tokio"] }
+bip39 = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+rand = "0.8"
+anyhow = "1"
+jiff = "0.2"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 env_logger = "0.11"
+dirs = "6"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
+# ark-client pulls in reqwest with native-tls, which needs OpenSSL.
+openssl = { version = "0.10", features = ["vendored"] }
 jni = "0.22"
 winit = { version = "0.30.12", features = ["android-native-activity", "rwh_06"] }
 

@@ -62,29 +62,56 @@ pub enum Unit {
     Btc,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Network {
     Mainnet,
-    Testnet,
-    Signet,
+    /// Arkade's public signet deployment.
+    #[default]
+    Mutinynet,
     Regtest,
 }
 
 impl Network {
-    pub const ALL: [Network; 4] = [
-        Network::Mainnet,
-        Network::Testnet,
-        Network::Signet,
-        Network::Regtest,
-    ];
+    pub const ALL: [Network; 3] = [Network::Mainnet, Network::Mutinynet, Network::Regtest];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Network::Mainnet => "mainnet",
+            Network::Mutinynet => "mutinynet",
+            Network::Regtest => "regtest",
+        }
+    }
+
+    pub fn bitcoin(self) -> bitcoin::Network {
+        match self {
+            Network::Mainnet => bitcoin::Network::Bitcoin,
+            Network::Mutinynet => bitcoin::Network::Signet,
+            Network::Regtest => bitcoin::Network::Regtest,
+        }
+    }
+
+    pub fn default_ark_server(self) -> &'static str {
+        match self {
+            Network::Mainnet => ark_client::ARKADE_MAINNET_URL,
+            Network::Mutinynet => ark_client::ARKADE_MUTINYNET_URL,
+            Network::Regtest => "http://localhost:7070",
+        }
+    }
+
+    pub fn default_esplora(self) -> &'static str {
+        match self {
+            Network::Mainnet => "https://mempool.space/api",
+            Network::Mutinynet => "https://mutinynet.com/api",
+            Network::Regtest => "http://localhost:3000/api",
+        }
+    }
 }
 
 impl fmt::Display for Network {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Network::Mainnet => "Mainnet",
-            Network::Testnet => "Testnet",
-            Network::Signet => "Signet",
+            Network::Mutinynet => "Mutinynet",
             Network::Regtest => "Regtest",
         })
     }
@@ -95,24 +122,28 @@ pub struct Settings {
     pub currency: Currency,
     pub unit: Unit,
     pub network: Network,
-    pub server: String,
-    pub lsp: String,
-    pub use_tor: bool,
+    pub ark_server: String,
+    pub esplora: String,
     pub hide_balance: bool,
     pub dark_mode: bool,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
+impl Settings {
+    pub fn for_network(network: Network) -> Self {
         Self {
             currency: Currency::Usd,
             unit: Unit::Sats,
-            network: Network::Mainnet,
-            server: "ssl://electrum.blockstream.info:50002".to_string(),
-            lsp: "https://lsp.example.com".to_string(),
-            use_tor: false,
+            network,
+            ark_server: network.default_ark_server().to_string(),
+            esplora: network.default_esplora().to_string(),
             hide_balance: false,
             dark_mode: true,
         }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::for_network(crate::storage::load_network())
     }
 }

@@ -1,13 +1,16 @@
 #[cfg(target_os = "android")]
 mod android;
 mod app;
+mod ark;
+mod format;
 mod insets;
-mod mock;
 #[cfg(target_os = "android")]
 mod scanner;
 mod screens;
 mod state;
+mod storage;
 mod ui;
+mod wallet;
 
 pub use app::app;
 
@@ -27,6 +30,10 @@ fn android_main(droid_app: winit::platform::android::activity::AndroidApp) {
         event_loop::EventLoop,
         platform::android::EventLoopBuilderExtAndroid,
     };
+
+    if let Some(path) = droid_app.internal_data_path() {
+        crate::storage::set_data_dir(path);
+    }
 
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),

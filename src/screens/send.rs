@@ -8,21 +8,22 @@ use freya::{
 
 use crate::{
     app::Route,
-    mock,
+    ark::parse_ark_address,
     ui::*,
 };
 
 const VIEWFINDER: f32 = 260.;
 
-fn open_invoice(raw: &str) {
-    let invoice: String = raw
-        .trim()
-        .trim_start_matches("lightning:")
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
-    if !invoice.is_empty() {
-        let _ = RouterContext::get().push(Route::Pay { invoice });
+/// Opens the payment screen for `raw`, or reports why it is not an Ark address.
+fn open_address(raw: &str, mut error: State<Option<String>>) {
+    match parse_ark_address(raw) {
+        Ok(address) => {
+            error.set(None);
+            let _ = RouterContext::get().push(Route::Pay {
+                address: address.encode(),
+            });
+        }
+        Err(message) => error.set(Some(message)),
     }
 }
 
@@ -32,6 +33,7 @@ pub struct SendScreen;
 impl Component for SendScreen {
     fn render(&self) -> impl IntoElement {
         let manual = use_state(String::new);
+        let error = use_state(|| None::<String>);
         let colors = palette();
         let has_manual = !manual.read().trim().is_empty();
 
@@ -42,7 +44,7 @@ impl Component for SendScreen {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    open_invoice(&contents);
+                    open_address(&contents, error);
                 }
             });
         }
@@ -63,9 +65,9 @@ impl Component for SendScreen {
                             .font_size(13.)
                             .color(colors.text_secondary)
                             .text(if cfg!(target_os = "android") {
-                                "Point the camera at a QR code."
+                                "Tap the viewfinder and point the camera at an Ark address."
                             } else {
-                                "Camera not wired up yet. Tap the viewfinder to fake a scan."
+                                "Scanning is only available on Android. Paste an address instead."
                             }),
                     )
                     .child(
@@ -73,12 +75,14 @@ impl Component for SendScreen {
                             .expanded()
                             .width(Size::fill())
                             .filled()
-                            .on_press(|_| {
-                                let text = Clipboard::get()
-                                    .ok()
-                                    .filter(|text| !text.trim().is_empty())
-                                    .unwrap_or_else(mock::mock_clipboard_invoice);
-                                open_invoice(&text);
+                            .on_press(move |_| {
+                                match Clipboard::get() {
+                                    Ok(text) => open_address(&text, error),
+                                    Err(_) => {
+                                        let mut error = error;
+                                        error.set(Some("Clipboard is empty".to_string()))
+                                    }
+                                }
                             })
                             .child(
                                 rect()
@@ -86,7 +90,7 @@ impl Component for SendScreen {
                                     .spacing(8.)
                                     .cross_align(Alignment::center())
                                     .child(icon(lucide::clipboard_paste(), 18., Color::WHITE))
-                                    .child("Paste invoice"),
+                                    .child("Paste address"),
                             ),
                     )
                     .child(
@@ -108,16 +112,19 @@ impl Component for SendScreen {
                     .child(
                         Input::new(manual)
                             .width(Size::fill())
-                            .placeholder("lnbc1… / bc1q…")
-                            .on_submit(|text: String| open_invoice(&text)),
+                            .placeholder("ark1… / tark1…")
+                            .on_submit(move |text: String| open_address(&text, error)),
                     )
+                    .maybe_child(error.read().clone().map(|message| {
+                        label().color(NEGATIVE).font_size(13.).text(message)
+                    }))
                     .child(
                         Button::new()
                             .expanded()
                             .width(Size::fill())
                             .outline()
                             .enabled(has_manual)
-                            .on_press(move |_| open_invoice(&manual.read()))
+                            .on_press(move |_| open_address(&manual.read(), error))
                             .child("Continue"),
                     ),
             )
@@ -154,8 +161,6 @@ impl Component for Scanner {
             .on_press(|_| {
                 #[cfg(target_os = "android")]
                 crate::scanner::start();
-                #[cfg(not(target_os = "android"))]
-                open_invoice(&mock::mock_clipboard_invoice());
             })
             .child(icon(lucide::qr_code(), 72., Color::from_af32rgb(0.15, 255, 255, 255)))
             .child(corner(true, true))
