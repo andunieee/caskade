@@ -1,21 +1,18 @@
-use freya::{
-    clipboard::Clipboard,
-    icons::lucide,
-    prelude::*,
-};
-use qrcode::{
-    QrCode,
-    render::svg,
-};
+use freya::{icons::lucide, prelude::*};
+use qrcode::{QrCode, render::svg};
 
 use crate::{
-    format::shorten,
+    ark::{onchain_uri, payment_uri},
+    format::{format_amount, parse_amount, shorten},
+    state::Unit,
     ui::*,
     wallet::use_wallet,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
+    /// A BIP21 link with both addresses: Ark wallets pay offchain, others onchain.
+    Unified,
     Ark,
     Deposit,
 }
@@ -37,21 +34,40 @@ pub struct ReceiveScreen;
 impl Component for ReceiveScreen {
     fn render(&self) -> impl IntoElement {
         let wallet = use_wallet();
-        let mut kind = use_state(|| Kind::Ark);
+        let settings = use_settings();
+        let fiat = use_fiat();
+        let unit = settings.read().unit;
+        let mut kind = use_state(|| Kind::Unified);
+        let amount_text = use_state(String::new);
         let snapshot = wallet.snapshot();
         let colors = palette();
 
+        let amount = parse_amount(amount_text.read().trim(), unit);
+        let amount_sat = amount.filter(|a| *a > 0);
+        let amount_error = amount.is_none().then(|| match unit {
+            Unit::Sats => "Enter a whole number of sats",
+            Unit::Btc => "Enter an amount in BTC, up to 8 decimals",
+        });
+
         let (address, hint) = match (kind(), &snapshot) {
             (_, None) => (None, "Waiting for the wallet to connect…"),
+            (Kind::Unified, Some(s)) => (
+                Some(payment_uri(&s.boarding_address, &s.ark_address, amount_sat)),
+                "Works with any wallet: Ark wallets pay instantly offchain, other Bitcoin wallets pay onchain.",
+            ),
             (Kind::Ark, Some(s)) => (
                 Some(s.ark_address.clone()),
-                "Share this address to receive offchain payments from any Ark wallet.",
+                "Share this address to receive offchain payments from any Ark wallet. A bare address carries no amount.",
             ),
             (Kind::Deposit, Some(s)) => (
-                Some(s.boarding_address.clone()),
-                "Bitcoin sent here is on-chain. Once confirmed, settle it from the Internals tab to move it into Ark.",
+                Some(match amount_sat {
+                    Some(amount) => onchain_uri(&s.boarding_address, amount),
+                    None => s.boarding_address.clone(),
+                }),
+                "Bitcoin sent here is onchain. Once confirmed it moves into Ark automatically in the next batch, while the app is open.",
             ),
         };
+        let accepts_amount = kind() != Kind::Ark;
 
         ScrollView::new()
             .width(Size::fill())
@@ -67,6 +83,12 @@ impl Component for ReceiveScreen {
                         SegmentedButton::new()
                             .child(
                                 ButtonSegment::new()
+                                    .selected(kind() == Kind::Unified)
+                                    .on_press(move |_| kind.set(Kind::Unified))
+                                    .child("Any wallet"),
+                            )
+                            .child(
+                                ButtonSegment::new()
                                     .selected(kind() == Kind::Ark)
                                     .on_press(move |_| kind.set(Kind::Ark))
                                     .child("Ark"),
@@ -75,10 +97,47 @@ impl Component for ReceiveScreen {
                                 ButtonSegment::new()
                                     .selected(kind() == Kind::Deposit)
                                     .on_press(move |_| kind.set(Kind::Deposit))
-                                    .child("On-chain deposit"),
+                                    .child("Onchain"),
                             ),
                     )
                     .map(address, |el, address| el.child(AddressView { address }))
+                    .maybe_child(accepts_amount.then(|| {
+                        rect()
+                            .width(Size::fill())
+                            .spacing(6.)
+                            .child(label().font_size(13.).color(colors.text_secondary).text(
+                                match unit {
+                                    Unit::Sats => "Request an amount (sat, optional)",
+                                    Unit::Btc => "Request an amount (BTC, optional)",
+                                },
+                            ))
+                            .child(Input::new(amount_text).width(Size::fill()).placeholder(
+                                match unit {
+                                    Unit::Sats => "e.g. 25000",
+                                    Unit::Btc => "e.g. 0.00025",
+                                },
+                            ))
+                            .child(
+                                label()
+                                    .font_size(12.)
+                                    .color(if amount_error.is_some() {
+                                        NEGATIVE
+                                    } else {
+                                        colors.text_secondary
+                                    })
+                                    .text(amount_error.map(str::to_string).unwrap_or_else(|| {
+                                        amount_sat
+                                            .map(|a| {
+                                                format!(
+                                                    "{} {}",
+                                                    format_amount(a as i64, unit),
+                                                    fiat.approx(a as i64)
+                                                )
+                                            })
+                                            .unwrap_or_default()
+                                    })),
+                            )
+                    }))
                     .child(
                         paragraph()
                             .width(Size::fill())
@@ -134,8 +193,7 @@ impl Component for AddressView {
                     .corner_radius(14.)
                     .background(colors.surface_secondary)
                     .on_press(move |_| {
-                        let _ = Clipboard::set(address.clone());
-                        let _ = Clipboard::set_primary(address.clone());
+                        copy(&address);
                         copied.set(true);
                     })
                     .child(

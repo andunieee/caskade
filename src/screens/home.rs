@@ -1,21 +1,11 @@
-use freya::{
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
-    ark::{
-        HistoryEntry,
-        TxKind,
-    },
+    ark::{HistoryEntry, TxKind},
     format::*,
     ui::*,
-    wallet::{
-        Status,
-        use_wallet,
-    },
+    wallet::{OpState, Status, use_wallet},
 };
 
 #[derive(PartialEq)]
@@ -24,10 +14,7 @@ pub struct HomeScreen;
 impl Component for HomeScreen {
     fn render(&self) -> impl IntoElement {
         let wallet = use_wallet();
-        let transactions = wallet
-            .snapshot()
-            .map(|s| s.history)
-            .unwrap_or_default();
+        let transactions = wallet.snapshot().map(|s| s.history).unwrap_or_default();
 
         ScrollView::new()
             .width(Size::fill())
@@ -39,6 +26,7 @@ impl Component for HomeScreen {
                     .spacing(20.)
                     .child(TopBar)
                     .child(ErrorBanner)
+                    .child(Reminders)
                     .child(BalanceCard)
                     .child(action_row())
                     .child(
@@ -159,10 +147,106 @@ impl Component for ErrorBanner {
             }
         };
 
-        rect().width(Size::fill()).maybe_child(message.map(|message| {
-banner(message, NEGATIVE)
-        }))
+        rect()
+            .width(Size::fill())
+            .maybe_child(message.map(|message| banner(message, NEGATIVE)))
     }
+}
+
+/// Things that need the user's attention: backups, running operations and expiring coins.
+#[derive(PartialEq)]
+struct Reminders;
+
+impl Component for Reminders {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let (backed_up, operation, snapshot) = {
+            let model = wallet.model.read();
+            (
+                model.backed_up,
+                model.operation.clone(),
+                model.snapshot.clone(),
+            )
+        };
+        let now = jiff::Timestamp::now().as_second();
+
+        let backup = (!backed_up).then(|| {
+            tappable_banner(
+                "Your recovery phrase is not backed up. Tap to write it down now.",
+                NEGATIVE,
+                || {
+                    let _ = RouterContext::get().replace(Route::Settings);
+                },
+            )
+        });
+
+        let operation = operation.and_then(|op| {
+            let id = op.id;
+            match op.state {
+                OpState::Running if op.kind.joins_batch() => Some(banner(
+                    format!("{} This can take a minute.", op.kind.running_text()),
+                    ACCENT,
+                )),
+                OpState::Running => Some(banner(op.kind.running_text(), ACCENT)),
+                OpState::Failed(error) if op.automatic => Some(tappable_banner(
+                    format!(
+                        "Automatic renewal failed: {error} It will be retried. Tap to dismiss."
+                    ),
+                    NEGATIVE,
+                    move || wallet.dismiss_operation(id),
+                )),
+                _ => None,
+            }
+        });
+
+        // Expired coins can still be recovered with the server's help, but should not linger.
+        let expiry = snapshot.as_ref().and_then(|s| {
+            if s.recoverable_sat > 0 {
+                return Some(banner(
+                    "Some of your coins expired. They are being recovered in the next batch.",
+                    ACCENT,
+                ));
+            }
+            s.soonest_expiry().filter(|t| t - now < 86_400).map(|t| {
+                banner(
+                    format!(
+                        "Some coins expire {}. Keep the app open so they can be renewed.",
+                        format_relative(t)
+                    ),
+                    NEGATIVE,
+                )
+            })
+        });
+
+        let claimable = snapshot.filter(|s| s.claimable_sat > 0).map(|s| {
+            tappable_banner(
+                format!(
+                    "{} can be claimed onchain. Tap to open Internals.",
+                    format_amount(s.claimable_sat as i64, crate::state::Unit::Sats)
+                ),
+                ACCENT,
+                || {
+                    let _ = RouterContext::get().replace(Route::Internals);
+                },
+            )
+        });
+
+        rect()
+            .width(Size::fill())
+            .spacing(10.)
+            .maybe_child(backup)
+            .maybe_child(operation)
+            .maybe_child(expiry)
+            .maybe_child(claimable)
+    }
+}
+
+fn tappable_banner(
+    text: impl Into<String>,
+    color: Color,
+    mut on_press: impl FnMut() + 'static,
+) -> Rect {
+    banner(text, color).on_press(move |_| on_press())
 }
 
 #[derive(PartialEq)]
@@ -171,25 +255,62 @@ struct BalanceCard;
 impl Component for BalanceCard {
     fn render(&self) -> impl IntoElement {
         let mut settings = use_settings();
-        let (unit, currency, hidden) = {
+        let fiat = use_fiat();
+        let (unit, hidden) = {
             let s = settings.read();
-            (s.unit, s.currency, s.hide_balance)
+            (s.unit, s.hide_balance)
         };
 
         let wallet = use_wallet();
         let snapshot = wallet.snapshot();
         let balance_sat = snapshot.as_ref().map_or(0, |s| s.offchain_sat() as i64);
-        let boarding_sat = snapshot.as_ref().map_or(0, |s| s.boarding_sat as i64);
 
-        let (main, fiat, pending) = if hidden {
-            ("••••••".to_string(), "Tap to reveal".to_string(), None)
+        // Funds outside the Ark balance, each with what happens to them.
+        let mut extras = Vec::new();
+        if let Some(s) = &snapshot {
+            if s.boarding_sat > 0 {
+                extras.push((
+                    lucide::clock(),
+                    format!(
+                        "{} deposit waiting to settle",
+                        format_amount(s.boarding_sat as i64, unit)
+                    ),
+                ));
+            }
+            if s.onchain_sat > 0 {
+                extras.push((
+                    lucide::link(),
+                    format!(
+                        "{} in the onchain wallet",
+                        format_amount(s.onchain_sat as i64, unit)
+                    ),
+                ));
+            }
+            if s.claimable_sat > 0 {
+                extras.push((
+                    lucide::download(),
+                    format!(
+                        "{} ready to claim onchain",
+                        format_amount(s.claimable_sat as i64, unit)
+                    ),
+                ));
+            }
+            if let Some(expiry) = s.soonest_expiry() {
+                extras.push((
+                    lucide::refresh_cw(),
+                    format!("Renews automatically, expires {}", format_relative(expiry)),
+                ));
+            }
+        }
+
+        let (main, fiat_text) = if hidden {
+            ("••••••".to_string(), "Tap to reveal".to_string())
         } else {
-            (
-                format_amount(balance_sat, unit),
-                format!("≈ {}", format_fiat(balance_sat, currency)),
-                (boarding_sat > 0).then(|| format_signed_amount(boarding_sat, unit)),
-            )
+            (format_amount(balance_sat, unit), fiat.approx(balance_sat))
         };
+        if hidden {
+            extras.clear();
+        }
 
         rect()
             .width(Size::fill())
@@ -240,22 +361,20 @@ impl Component for BalanceCard {
                 label()
                     .font_size(15.)
                     .color(Color::from_af32rgb(0.85, 255, 255, 255))
-                    .text(fiat),
+                    .text(fiat_text),
             )
-            .map(pending, |el, pending| {
-                el.child(
-                    rect()
-                        .margin((10., 0., 0., 0.))
-                        .horizontal()
-                        .spacing(6.)
-                        .cross_align(Alignment::center())
-                        .padding((5., 10.))
-                        .corner_radius(99.)
-                        .background(Color::from_af32rgb(0.2, 0, 0, 0))
-                        .child(icon(lucide::clock(), 14., Color::WHITE))
-                        .child(label().font_size(12.).text(format!("{pending} waiting to settle"))),
-                )
-            })
+            .children(extras.into_iter().enumerate().map(|(i, (bytes, text))| {
+                rect()
+                    .margin((if i == 0 { 10. } else { 0. }, 0., 0., 0.))
+                    .horizontal()
+                    .spacing(6.)
+                    .cross_align(Alignment::center())
+                    .padding((5., 10.))
+                    .corner_radius(99.)
+                    .background(Color::from_af32rgb(0.2, 0, 0, 0))
+                    .child(icon(bytes, 14., Color::WHITE))
+                    .child(label().font_size(12.).text(text))
+            }))
     }
 }
 
@@ -265,11 +384,7 @@ fn action_row() -> Rect {
         .width(Size::fill())
         .content(Content::flex())
         .spacing(12.)
-        .child(action_button(
-            "Send",
-            lucide::scan_line(),
-            Route::Send,
-        ))
+        .child(action_button("Send", lucide::arrow_up_right(), Route::Send))
         .child(action_button(
             "Receive",
             lucide::arrow_down_left(),
@@ -318,12 +433,14 @@ impl KeyExt for TransactionRow {
 impl Component for TransactionRow {
     fn render(&self) -> impl IntoElement {
         let settings = use_settings();
-        let (unit, currency, hidden) = {
+        let fiat = use_fiat();
+        let (unit, hidden) = {
             let s = settings.read();
-            (s.unit, s.currency, s.hide_balance)
+            (s.unit, s.hide_balance)
         };
         let colors = palette();
         let tx = &self.tx;
+        let txid = tx.txid.clone();
 
         let incoming = tx.amount_sat > 0;
         let (title, badge_icon, badge_color, network) = match tx.kind {
@@ -343,7 +460,7 @@ impl Component for TransactionRow {
         } else {
             (
                 format_signed_amount(tx.amount_sat, unit),
-                format_fiat(tx.amount_sat.abs(), currency),
+                fiat.text(tx.amount_sat.abs()),
             )
         };
         let when = tx.time.map_or("Unconfirmed".to_string(), format_time);
@@ -356,7 +473,16 @@ impl Component for TransactionRow {
             .cross_align(Alignment::center())
             .spacing(12.)
             .padding((10., 4.))
-            .child(icon_badge(badge_icon, 40., badge_color, badge_color.with_a(36)))
+            .corner_radius(12.)
+            .on_press(move |_| {
+                let _ = RouterContext::get().push(Route::Transaction { txid: txid.clone() });
+            })
+            .child(icon_badge(
+                badge_icon,
+                40.,
+                badge_color,
+                badge_color.with_a(36),
+            ))
             .child(
                 rect()
                     .width(Size::flex(1.))

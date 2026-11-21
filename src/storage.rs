@@ -1,19 +1,14 @@
-//! Files kept in the app data directory: the recovery phrase and the selected network.
+//! Files kept in the app data directory: the recovery phrase and the settings.
 //!
 //! The recovery phrase is stored as plain text with owner-only permissions. On Android
 //! the directory is private to the app, but the phrase is not encrypted at rest.
 
-use std::{
-    fs,
-    io,
-    path::PathBuf,
-    sync::OnceLock,
-};
+use std::{fs, io, path::PathBuf, sync::OnceLock};
 
 use bip39::Mnemonic;
 use rand::RngCore;
 
-use crate::state::Network;
+use crate::state::{Currency, Network, Settings, Unit};
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -43,48 +38,194 @@ fn write_private(name: &str, contents: &str) -> io::Result<()> {
     use std::io::Write;
 
     fs::create_dir_all(data_dir())?;
+    // Write to a temporary file first so a crash never leaves a truncated file behind.
+    let temp = data_dir().join(format!("{name}.tmp"));
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(data_dir().join(name))?.write_all(contents.as_bytes())
+    let mut file = options.open(&temp)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(temp, data_dir().join(name))
 }
 
 fn read(name: &str) -> Option<String> {
     fs::read_to_string(data_dir().join(name)).ok()
 }
 
-/// Loads the recovery phrase, creating and saving a new one on first launch.
-pub fn load_or_create_mnemonic() -> Result<Mnemonic, String> {
-    if let Some(words) = read("mnemonic") {
-        return Mnemonic::parse_normalized(words.trim())
-            .map_err(|e| format!("stored recovery phrase is invalid: {e}"));
-    }
-
-    let mut entropy = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut entropy);
-    let mnemonic = Mnemonic::from_entropy(&entropy).map_err(|e| e.to_string())?;
-    write_private("mnemonic", &mnemonic.to_string())
-        .map_err(|e| format!("could not save recovery phrase: {e}"))?;
-    Ok(mnemonic)
-}
-
-/// Deletes the recovery phrase. The next connection generates a fresh wallet.
-pub fn wipe() -> io::Result<()> {
-    match fs::remove_file(data_dir().join("mnemonic")) {
+fn remove(name: &str) -> io::Result<()> {
+    match fs::remove_file(data_dir().join(name)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
 }
 
-pub fn load_network() -> Network {
-    read("network")
-        .and_then(|name| Network::ALL.into_iter().find(|n| n.id() == name.trim()))
-        .unwrap_or_default()
+/// Loads the recovery phrase, `None` before a wallet was created or restored.
+pub fn load_mnemonic() -> Result<Option<Mnemonic>, String> {
+    match read("mnemonic") {
+        None => Ok(None),
+        Some(words) => Mnemonic::parse_normalized(words.trim())
+            .map(Some)
+            .map_err(|e| format!("stored recovery phrase is invalid: {e}")),
+    }
 }
 
-pub fn save_network(network: Network) {
-    if let Err(e) = write_private("network", network.id()) {
-        log::warn!("could not save network: {e}");
+pub fn generate_mnemonic() -> Mnemonic {
+    let mut entropy = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut entropy);
+    Mnemonic::from_entropy(&entropy).expect("16 bytes is valid entropy")
+}
+
+/// Parses a typed or pasted recovery phrase, tolerating extra spaces and capitals.
+pub fn parse_mnemonic(text: &str) -> Result<Mnemonic, String> {
+    let words = text
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
+    if ![12, 15, 18, 21, 24].contains(&words.len()) {
+        return Err(format!(
+            "A recovery phrase has 12 or 24 words, this has {}",
+            words.len()
+        ));
+    }
+    let wordlist = bip39::Language::English.word_list();
+    if let Some(word) = words.iter().find(|w| !wordlist.contains(&w.as_str())) {
+        return Err(format!("\"{word}\" is not a recovery phrase word"));
+    }
+    Mnemonic::parse_normalized(&words.join(" "))
+        .map_err(|_| "The words are valid but the phrase is not, check their order".to_string())
+}
+
+/// Saves the recovery phrase of a new or restored wallet. `backed_up` is set for restored
+/// wallets, whose phrase the user evidently has.
+pub fn save_mnemonic(mnemonic: &Mnemonic, backed_up: bool) -> Result<(), String> {
+    write_private("mnemonic", &mnemonic.to_string())
+        .map_err(|e| format!("could not save recovery phrase: {e}"))?;
+    set_backed_up(backed_up);
+    Ok(())
+}
+
+pub fn is_backed_up() -> bool {
+    read("backed_up").is_some()
+}
+
+pub fn set_backed_up(backed_up: bool) {
+    let result = if backed_up {
+        write_private("backed_up", "1")
+    } else {
+        remove("backed_up")
+    };
+    if let Err(e) = result {
+        log::warn!("could not save backup state: {e}");
+    }
+}
+
+/// Whether a unilateral exit was started. Automatic renewal is paused while it runs, since
+/// renewing a VTXO that is being published onchain would race the exit.
+pub fn exit_started() -> bool {
+    read("exit_started").is_some()
+}
+
+pub fn set_exit_started(started: bool) {
+    let result = if started {
+        write_private("exit_started", "1")
+    } else {
+        remove("exit_started")
+    };
+    if let Err(e) = result {
+        log::warn!("could not save exit state: {e}");
+    }
+}
+
+/// Deletes the recovery phrase and wallet state. Settings are kept.
+pub fn wipe() -> io::Result<()> {
+    remove("mnemonic")?;
+    remove("backed_up")?;
+    remove("exit_started")
+}
+
+fn unit_id(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Sats => "sats",
+        Unit::Btc => "btc",
+    }
+}
+
+/// Loads the saved settings, falling back to defaults for anything missing or unknown.
+pub fn load_settings() -> Settings {
+    let text = read("settings").unwrap_or_default();
+    let values: std::collections::HashMap<&str, &str> = text
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(k, v)| (k.trim(), v.trim()))
+        .collect();
+    let get = |key: &str| values.get(key).copied().filter(|v| !v.is_empty());
+
+    // Older versions only stored the network, in its own file.
+    let network = get("network")
+        .map(str::to_string)
+        .or_else(|| read("network").map(|n| n.trim().to_string()))
+        .and_then(|id| Network::ALL.into_iter().find(|n| n.id() == id))
+        .unwrap_or_default();
+
+    let mut settings = Settings::for_network(network);
+    if let Some(currency) =
+        get("currency").and_then(|c| Currency::ALL.into_iter().find(|x| x.to_string() == c))
+    {
+        settings.currency = currency;
+    }
+    if let Some(unit) = get("unit").and_then(|u| {
+        [Unit::Sats, Unit::Btc]
+            .into_iter()
+            .find(|x| unit_id(*x) == u)
+    }) {
+        settings.unit = unit;
+    }
+    if let Some(server) = get("ark_server") {
+        settings.ark_server = server.to_string();
+    }
+    if let Some(esplora) = get("esplora") {
+        settings.esplora = esplora.to_string();
+    }
+    settings.hide_balance = get("hide_balance") == Some("true");
+    settings.dark_mode = get("dark_mode") != Some("false");
+    settings
+}
+
+pub fn save_settings(settings: &Settings) {
+    let text = format!(
+        "network={}\ncurrency={}\nunit={}\nark_server={}\nesplora={}\nhide_balance={}\ndark_mode={}\n",
+        settings.network.id(),
+        settings.currency,
+        unit_id(settings.unit),
+        settings.ark_server,
+        settings.esplora,
+        settings.hide_balance,
+        settings.dark_mode,
+    );
+    if read("settings").as_deref() == Some(text.as_str()) {
+        return;
+    }
+    if let Err(e) = write_private("settings", &text) {
+        log::warn!("could not save settings: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_recovery_phrases() {
+        let mnemonic = generate_mnemonic();
+        let messy = format!(
+            "  {}  ",
+            mnemonic.to_string().to_uppercase().replace(' ', "   ")
+        );
+        assert_eq!(parse_mnemonic(&messy), Ok(mnemonic));
+        assert!(parse_mnemonic("abandon abandon").is_err());
+        assert!(parse_mnemonic(&"zzzz ".repeat(12)).is_err());
+        assert!(parse_mnemonic(&"abandon ".repeat(12)).is_err());
     }
 }

@@ -1,9 +1,6 @@
 //! Amount and time formatting.
 
-use crate::state::{
-    Currency,
-    Unit,
-};
+use crate::state::{Currency, Unit};
 
 fn group_thousands(n: u64) -> String {
     let digits = n.to_string();
@@ -28,18 +25,83 @@ pub fn format_amount(sat: i64, unit: Unit) -> String {
 
 pub fn format_signed_amount(sat: i64, unit: Unit) -> String {
     let formatted = format_amount(sat, unit);
-    if sat > 0 { format!("+{formatted}") } else { formatted }
+    if sat > 0 {
+        format!("+{formatted}")
+    } else {
+        formatted
+    }
 }
 
-pub fn format_fiat(sat: i64, currency: Currency) -> String {
-    let value = sat as f64 / 100_000_000. * currency.btc_price();
+/// Converts to fiat at `price` per BTC, `None` until a price is known.
+pub fn format_fiat(sat: i64, currency: Currency, price: Option<f64>) -> Option<String> {
+    let value = sat as f64 / 100_000_000. * price?;
     let whole = value.abs().trunc() as u64;
     let cents = ((value.abs().fract() * 100.).round() as u64).min(99);
     let sign = if value < 0. { "-" } else { "" };
-    if currency == Currency::Jpy {
+    Some(if currency == Currency::Jpy {
         format!("{sign}{}{}", currency.symbol(), group_thousands(whole))
     } else {
-        format!("{sign}{}{}.{cents:02}", currency.symbol(), group_thousands(whole))
+        format!(
+            "{sign}{}{}.{cents:02}",
+            currency.symbol(),
+            group_thousands(whole)
+        )
+    })
+}
+
+/// Formats a span of time coarsely, e.g. `3 days`, `5 hours`, `12 min`.
+pub fn format_duration(secs: i64) -> String {
+    let secs = secs.max(0);
+    let plural = |n: i64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    match secs {
+        s if s >= 2 * 86_400 => plural(s / 86_400, "day"),
+        s if s >= 2 * 3_600 => plural(s / 3_600, "hour"),
+        s if s >= 60 => format!("{} min", s / 60),
+        s => plural(s, "second"),
+    }
+}
+
+/// Describes a unix timestamp relative to now, e.g. `in 3 days` or `2 hours ago`.
+pub fn format_relative(unix_secs: i64) -> String {
+    let delta = unix_secs - jiff::Timestamp::now().as_second();
+    if delta >= 0 {
+        format!("in {}", format_duration(delta))
+    } else {
+        format!("{} ago", format_duration(-delta))
+    }
+}
+
+/// Parses keypad input in the given unit into sats. BTC input may have up to 8 decimals.
+pub fn parse_amount(text: &str, unit: Unit) -> Option<u64> {
+    if text.is_empty() {
+        return Some(0);
+    }
+    match unit {
+        Unit::Sats => text.parse().ok(),
+        Unit::Btc => {
+            let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+            if fraction.len() > 8 {
+                return None;
+            }
+            let whole: u64 = if whole.is_empty() {
+                0
+            } else {
+                whole.parse().ok()?
+            };
+            let fraction: u64 = format!("{fraction:0<8}").parse().ok()?;
+            whole.checked_mul(100_000_000)?.checked_add(fraction)
+        }
+    }
+}
+
+/// Formats sats as keypad input in the given unit, the inverse of [`parse_amount`].
+pub fn amount_input(sat: u64, unit: Unit) -> String {
+    match unit {
+        Unit::Sats => sat.to_string(),
+        Unit::Btc => {
+            let text = format!("{}.{:08}", sat / 100_000_000, sat % 100_000_000);
+            text.trim_end_matches('0').trim_end_matches('.').to_string()
+        }
     }
 }
 
@@ -62,4 +124,28 @@ pub fn shorten(text: &str, head: usize, tail: usize) -> String {
     let start: String = text.chars().take(head).collect();
     let end: String = text.chars().skip(text.chars().count() - tail).collect();
     format!("{start}…{end}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_keypad_amounts() {
+        assert_eq!(parse_amount("1500", Unit::Sats), Some(1500));
+        assert_eq!(parse_amount("0.0015", Unit::Btc), Some(150_000));
+        assert_eq!(parse_amount("1.", Unit::Btc), Some(100_000_000));
+        assert_eq!(parse_amount("0.000000001", Unit::Btc), None);
+        assert_eq!(amount_input(150_000, Unit::Btc), "0.0015");
+        assert_eq!(amount_input(100_000_000, Unit::Btc), "1");
+    }
+
+    #[test]
+    fn formats_fiat_only_with_a_price() {
+        assert_eq!(format_fiat(100_000, Currency::Usd, None), None);
+        assert_eq!(
+            format_fiat(100_000, Currency::Usd, Some(100_000.)),
+            Some("$100.00".to_string())
+        );
+    }
 }

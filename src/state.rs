@@ -1,6 +1,6 @@
 use std::fmt;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Currency {
     Usd,
     Eur,
@@ -28,17 +28,6 @@ impl Currency {
             Currency::Chf => "CHF ",
             Currency::Jpy => "¥",
             Currency::Brl => "R$",
-        }
-    }
-
-    pub fn btc_price(self) -> f64 {
-        match self {
-            Currency::Usd => 98_450.,
-            Currency::Eur => 91_120.,
-            Currency::Gbp => 77_830.,
-            Currency::Chf => 86_900.,
-            Currency::Jpy => 15_020_000.,
-            Currency::Brl => 571_300.,
         }
     }
 }
@@ -144,6 +133,6 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self::for_network(crate::storage::load_network())
+        crate::storage::load_settings()
     }
 }

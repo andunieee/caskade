@@ -335,7 +335,7 @@ dependencies = [
  "bdk_esplora",
  "bdk_wallet",
  "bitcoin",
- "esplora-client",
+ "esplora-client 0.11.0",
  "getrandom 0.2.17",
  "gloo-timers",
  "jiff",
@@ -849,7 +849,7 @@ checksum = "3d7fdf5efbebabc0c0bb46c0348ef0d4db505856c7d6c5d50cebba1e5eda5fe4"
 dependencies = [
  "async-trait",
  "bdk_core",
- "esplora-client",
+ "esplora-client 0.11.0",
  "futures",
  "miniscript",
 ]
@@ -1183,15 +1183,18 @@ dependencies = [
  "bitcoin",
  "dirs",
  "env_logger",
- "esplora-client",
+ "esplora-client 0.12.3",
  "freya",
  "freya-winit",
+ "futures",
  "jiff",
  "jni",
  "log",
  "openssl",
  "qrcode",
  "rand 0.8.8",
+ "reqwest 0.12.28",
+ "serde_json",
  "tokio",
  "winit",
 ]
@@ -1800,6 +1803,21 @@ dependencies = [
  "log",
  "reqwest 0.11.27",
  "serde",
+ "tokio",
+]
+
+[[package]]
+name = "esplora-client"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f19e3ea99dbfbef0c1ec26d83e69de0c579f6aa6aaac4f44597805fcc27e97af"
+dependencies = [
+ "bitcoin",
+ "hex-conservative 0.2.3",
+ "log",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

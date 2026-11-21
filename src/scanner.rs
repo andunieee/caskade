@@ -4,26 +4,12 @@
 //! decoded text through `nativeOnQrScanned`, which is forwarded to the Freya
 //! renderer thread and handed to the UI as a `State<Option<String>>`.
 
-use std::{
-    cell::Cell,
-    sync::Mutex,
-};
+use std::{cell::Cell, sync::Mutex};
 
-use freya::prelude::{
-    GlobalContexts,
-    State,
-    WritableUtils,
-    use_state,
-};
+use freya::prelude::{GlobalContexts, State, WritableUtils, use_state};
 use jni::{
-    EnvUnowned,
-    JavaVM,
-    jni_sig,
-    jni_str,
-    objects::{
-        JObject,
-        JString,
-    },
+    EnvUnowned, JavaVM, jni_sig, jni_str,
+    objects::{JObject, JString},
 };
 use winit::platform::android::activity::AndroidApp;
 

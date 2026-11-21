@@ -2,10 +2,7 @@
 
 use std::sync::OnceLock;
 
-use freya::prelude::{
-    LaunchProxy,
-    RendererContext,
-};
+use freya::prelude::{LaunchProxy, RendererContext};
 use freya_winit::renderer::NativeEvent;
 use winit::event_loop::EventLoopProxy;
 

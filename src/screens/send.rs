@@ -1,26 +1,18 @@
-use freya::{
-    animation::*,
-    clipboard::Clipboard,
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{animation::*, clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
 
-use crate::{
-    app::Route,
-    ark::parse_ark_address,
-    ui::*,
-};
+use crate::{app::Route, ark::parse_destination, state::Network, ui::*};
 
 const VIEWFINDER: f32 = 260.;
 
-/// Opens the payment screen for `raw`, or reports why it is not an Ark address.
-fn open_address(raw: &str, mut error: State<Option<String>>) {
-    match parse_ark_address(raw) {
-        Ok(address) => {
+/// Opens the payment screen for `raw`, or reports why it can't be paid.
+fn open_address(raw: &str, network: Network, mut error: State<Option<String>>) {
+    match parse_destination(raw, network.bitcoin()) {
+        Ok(destination) => {
             error.set(None);
             let _ = RouterContext::get().push(Route::Pay {
-                address: address.encode(),
+                kind: destination.kind.id().to_string(),
+                address: destination.address,
+                amount: destination.amount_sat.unwrap_or(0),
             });
         }
         Err(message) => error.set(Some(message)),
@@ -35,6 +27,7 @@ impl Component for SendScreen {
         let manual = use_state(String::new);
         let error = use_state(|| None::<String>);
         let colors = palette();
+        let network = use_settings().read().network;
         let has_manual = !manual.read().trim().is_empty();
 
         #[cfg(target_os = "android")]
@@ -44,7 +37,7 @@ impl Component for SendScreen {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    open_address(&contents, error);
+                    open_address(&contents, network, error);
                 }
             });
         }
@@ -60,28 +53,23 @@ impl Component for SendScreen {
                     .spacing(16.)
                     .cross_align(Alignment::center())
                     .child(Scanner)
-                    .child(
-                        label()
-                            .font_size(13.)
-                            .color(colors.text_secondary)
-                            .text(if cfg!(target_os = "android") {
-                                "Tap the viewfinder and point the camera at an Ark address."
-                            } else {
-                                "Scanning is only available on Android. Paste an address instead."
-                            }),
-                    )
+                    .child(label().font_size(13.).color(colors.text_secondary).text(
+                        if cfg!(target_os = "android") {
+                            "Tap the viewfinder and point the camera at an Ark or Bitcoin address."
+                        } else {
+                            "Scanning is only available on Android. Paste an address instead."
+                        },
+                    ))
                     .child(
                         Button::new()
                             .expanded()
                             .width(Size::fill())
                             .filled()
-                            .on_press(move |_| {
-                                match Clipboard::get() {
-                                    Ok(text) => open_address(&text, error),
-                                    Err(_) => {
-                                        let mut error = error;
-                                        error.set(Some("Clipboard is empty".to_string()))
-                                    }
+                            .on_press(move |_| match Clipboard::get() {
+                                Ok(text) => open_address(&text, network, error),
+                                Err(_) => {
+                                    let mut error = error;
+                                    error.set(Some("Clipboard is empty".to_string()))
                                 }
                             })
                             .child(
@@ -112,19 +100,22 @@ impl Component for SendScreen {
                     .child(
                         Input::new(manual)
                             .width(Size::fill())
-                            .placeholder("ark1… / tark1…")
-                            .on_submit(move |text: String| open_address(&text, error)),
+                            .placeholder("Ark address, Bitcoin address or bitcoin: link")
+                            .on_submit(move |text: String| open_address(&text, network, error)),
                     )
-                    .maybe_child(error.read().clone().map(|message| {
-                        label().color(NEGATIVE).font_size(13.).text(message)
-                    }))
+                    .maybe_child(
+                        error
+                            .read()
+                            .clone()
+                            .map(|message| label().color(NEGATIVE).font_size(13.).text(message)),
+                    )
                     .child(
                         Button::new()
                             .expanded()
                             .width(Size::fill())
                             .outline()
                             .enabled(has_manual)
-                            .on_press(move |_| open_address(&manual.read(), error))
+                            .on_press(move |_| open_address(&manual.read(), network, error))
                             .child("Continue"),
                     ),
             )
@@ -162,14 +153,22 @@ impl Component for Scanner {
                 #[cfg(target_os = "android")]
                 crate::scanner::start();
             })
-            .child(icon(lucide::qr_code(), 72., Color::from_af32rgb(0.15, 255, 255, 255)))
+            .child(icon(
+                lucide::qr_code(),
+                72.,
+                Color::from_af32rgb(0.15, 255, 255, 255),
+            ))
             .child(corner(true, true))
             .child(corner(true, false))
             .child(corner(false, true))
             .child(corner(false, false))
             .child(
                 rect()
-                    .position(Position::new_absolute().top(24. + progress * inner).left(24.))
+                    .position(
+                        Position::new_absolute()
+                            .top(24. + progress * inner)
+                            .left(24.),
+                    )
                     .width(Size::px(inner))
                     .height(Size::px(2.))
                     .background(ACCENT)

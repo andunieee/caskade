@@ -1,10 +1,9 @@
-use freya::{
-    icons::lucide,
-    prelude::*,
-    router::RouterContext,
-};
+use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
 
-use crate::state::Settings;
+use crate::{
+    format::format_fiat,
+    state::{Currency, Settings, Unit},
+};
 
 pub const ACCENT: Color = Color::from_rgb(139, 92, 246);
 pub const POSITIVE: Color = Color::from_rgb(76, 200, 120);
@@ -96,11 +95,7 @@ pub fn kv_row(key: impl Into<String>, value: impl Into<String>) -> Rect {
         .padding((10., 0.))
         .spacing(12.)
         .cross_align(Alignment::center())
-        .child(
-            label()
-                .color(colors.text_secondary)
-                .text(key.into()),
-        )
+        .child(label().color(colors.text_secondary).text(key.into()))
         .child(
             SelectableText::new()
                 .width(Size::flex(1.))
@@ -137,6 +132,7 @@ pub fn connection_label(status: &crate::wallet::Status, refreshing: bool) -> (Co
     use crate::wallet::Status;
     match status {
         Status::Connecting => (ACCENT, "Connecting…".to_string()),
+        Status::NoWallet => (ACCENT, "No wallet".to_string()),
         Status::Failed(_) => (NEGATIVE, "Offline".to_string()),
         Status::Ready if refreshing => (ACCENT, "Syncing…".to_string()),
         Status::Ready => (POSITIVE, "Synced".to_string()),
@@ -147,15 +143,55 @@ pub fn connection_label(status: &crate::wallet::Status, refreshing: bool) -> (Co
 pub enum PadKey {
     Digit(u64),
     DoubleZero,
+    Dot,
     Backspace,
 }
 
-pub const KEYPAD: [[PadKey; 3]; 4] = [
-    [PadKey::Digit(1), PadKey::Digit(2), PadKey::Digit(3)],
-    [PadKey::Digit(4), PadKey::Digit(5), PadKey::Digit(6)],
-    [PadKey::Digit(7), PadKey::Digit(8), PadKey::Digit(9)],
-    [PadKey::DoubleZero, PadKey::Digit(0), PadKey::Backspace],
-];
+/// Keypad rows. BTC amounts get a decimal point where sats get `00`.
+pub fn keypad(unit: Unit) -> [[PadKey; 3]; 4] {
+    let extra = match unit {
+        Unit::Sats => PadKey::DoubleZero,
+        Unit::Btc => PadKey::Dot,
+    };
+    [
+        [PadKey::Digit(1), PadKey::Digit(2), PadKey::Digit(3)],
+        [PadKey::Digit(4), PadKey::Digit(5), PadKey::Digit(6)],
+        [PadKey::Digit(7), PadKey::Digit(8), PadKey::Digit(9)],
+        [extra, PadKey::Digit(0), PadKey::Backspace],
+    ]
+}
+
+/// Applies a key press to keypad input in the given unit, refusing input that is not a valid
+/// amount or exceeds 21M BTC.
+pub fn press_key(text: &str, key: PadKey, unit: Unit) -> String {
+    let mut next = text.to_string();
+    match key {
+        PadKey::Backspace => {
+            next.pop();
+        }
+        PadKey::Dot if !next.contains('.') => {
+            if next.is_empty() {
+                next.push('0');
+            }
+            next.push('.');
+        }
+        PadKey::Dot => {}
+        PadKey::DoubleZero if !next.is_empty() => next.push_str("00"),
+        PadKey::DoubleZero => {}
+        PadKey::Digit(0) if next == "0" => {}
+        PadKey::Digit(d) => {
+            if next == "0" {
+                next.clear();
+            }
+            next.push_str(&d.to_string());
+        }
+    }
+    match crate::format::parse_amount(&next, unit) {
+        // 21M BTC is the most there can ever be.
+        Some(sat) if sat <= 21_000_000 * 100_000_000 => next,
+        _ => text.to_string(),
+    }
+}
 
 pub fn keypad_button(key: PadKey, mut on_press: impl FnMut(PadKey) + 'static) -> Rect {
     let colors = palette();
@@ -177,6 +213,11 @@ pub fn keypad_button(key: PadKey, mut on_press: impl FnMut(PadKey) + 'static) ->
                 .font_weight(FontWeight::BOLD)
                 .text("00")
                 .into_element(),
+            PadKey::Dot => label()
+                .font_size(22.)
+                .font_weight(FontWeight::BOLD)
+                .text(".")
+                .into_element(),
             PadKey::Backspace => icon(lucide::delete(), 24., colors.text_primary).into_element(),
         })
 }
@@ -194,5 +235,123 @@ pub fn banner(text: impl Into<String>, color: Color) -> Rect {
                 .font_size(13.)
                 .color(color)
                 .span(text.into()),
+        )
+}
+
+/// The fiat currency and its live price, if loaded.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Fiat {
+    pub currency: Currency,
+    pub price: Option<f64>,
+}
+
+impl Fiat {
+    /// `≈ $12.34`, or nothing while no price is known.
+    pub fn approx(&self, sat: i64) -> String {
+        format_fiat(sat, self.currency, self.price)
+            .map(|f| format!("≈ {f}"))
+            .unwrap_or_default()
+    }
+
+    pub fn text(&self, sat: i64) -> String {
+        format_fiat(sat, self.currency, self.price).unwrap_or_default()
+    }
+}
+
+pub fn use_fiat() -> Fiat {
+    let settings = use_settings();
+    let wallet = crate::wallet::use_wallet();
+    let currency = settings.read().currency;
+    let price = wallet.prices.read().get(currency);
+    Fiat { currency, price }
+}
+
+/// Copies `text` to the clipboards, the Linux primary selection included.
+pub fn copy(text: &str) {
+    let _ = Clipboard::set(text.to_string());
+    let _ = Clipboard::set_primary(text.to_string());
+}
+
+/// A small button that copies `text` and briefly shows a check mark.
+#[derive(PartialEq)]
+pub struct CopyButton {
+    pub text: String,
+}
+
+impl Component for CopyButton {
+    fn render(&self) -> impl IntoElement {
+        let mut copied = use_state(|| false);
+        let colors = palette();
+        let text = self.text.clone();
+        rect()
+            .padding(8.)
+            .corner_radius(99.)
+            .background(colors.surface_primary)
+            .on_press(move |_| {
+                copy(&text);
+                copied.set(true);
+            })
+            .child(icon(
+                if copied() {
+                    lucide::check()
+                } else {
+                    lucide::copy()
+                },
+                16.,
+                if copied() { POSITIVE } else { ACCENT },
+            ))
+    }
+}
+
+/// A labelled monospace value that can be selected and copied.
+pub fn copyable_row(title: impl Into<String>, value: &str) -> Rect {
+    let colors = palette();
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::flex())
+        .cross_align(Alignment::center())
+        .spacing(10.)
+        .padding((10., 0.))
+        .child(
+            rect()
+                .width(Size::flex(1.))
+                .spacing(4.)
+                .child(label().color(colors.text_secondary).text(title.into()))
+                .child(
+                    SelectableText::new()
+                        .width(Size::fill())
+                        .font_size(12.)
+                        .font_family("monospace")
+                        .span(value.to_string()),
+                ),
+        )
+        .child(CopyButton {
+            text: value.to_string(),
+        })
+}
+
+/// Explorer page of an onchain transaction, derived from the Esplora API URL
+/// (`https://mempool.space/api` serves its explorer at `https://mempool.space`).
+pub fn explorer_tx_url(esplora: &str, txid: &str) -> Option<String> {
+    let base = esplora.trim_end_matches('/').strip_suffix("/api")?;
+    Some(format!("{base}/tx/{txid}"))
+}
+
+/// A secondary text action, e.g. "Open in explorer".
+pub fn text_button(
+    text: impl Into<String>,
+    color: Color,
+    mut on_press: impl FnMut() + 'static,
+) -> Rect {
+    rect()
+        .padding((8., 12.))
+        .corner_radius(10.)
+        .on_press(move |_| on_press())
+        .child(
+            label()
+                .font_weight(FontWeight::BOLD)
+                .color(color)
+                .text(text.into()),
         )
 }

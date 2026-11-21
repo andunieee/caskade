@@ -1,18 +1,10 @@
-use freya::{
-    icons::lucide,
-    prelude::*,
-    router::*,
-};
+use freya::{icons::lucide, prelude::*, router::*};
 
 use crate::{
     screens::*,
     state::Settings,
-    wallet::use_wallet_provider,
-    ui::{
-        ACCENT,
-        icon,
-        palette,
-    },
+    ui::{ACCENT, icon, palette},
+    wallet::{Status, use_wallet_provider},
 };
 
 /// Extra breathing room under the nav tabs. On Android the system bar insets are
@@ -54,12 +46,22 @@ pub fn wallet_theme(dark: bool) -> Theme {
 }
 
 pub fn app() -> impl IntoElement {
-    use_init_theme(|| wallet_theme(true));
     let settings = use_state(Settings::default);
+    use_init_theme(move || wallet_theme(settings.peek().dark_mode));
     use_provide_context(move || settings);
-    use_wallet_provider(settings);
+    use_side_effect(move || crate::storage::save_settings(&settings.read()));
+    let wallet = use_wallet_provider(settings);
 
-    Router::<Route>::new(RouterConfig::default)
+    if wallet.model.read().status == Status::NoWallet {
+        return rect()
+            .expanded()
+            .theme_background()
+            .theme_color()
+            .child(OnboardingScreen)
+            .into_element();
+    }
+
+    Router::<Route>::new(RouterConfig::default).into_element()
 }
 
 #[derive(Routable, Clone, PartialEq)]
@@ -70,8 +72,10 @@ pub enum Route {
         Home,
         #[route("/send", SendScreen)]
         Send,
-        #[route("/pay/:address", PayScreen)]
-        Pay { address: String },
+        #[route("/pay/:kind/:address/:amount", PayScreen)]
+        Pay { kind: String, address: String, amount: u64 },
+        #[route("/tx/:txid", TransactionScreen)]
+        Transaction { txid: String },
         #[route("/receive", ReceiveScreen)]
         Receive,
         #[route("/internals", InternalsScreen)]
@@ -148,7 +152,7 @@ impl Component for NavTab {
         let colors = palette();
 
         let active = match (&self.route, &current) {
-            (Route::Home, Route::Send | Route::Pay { .. }) => true,
+            (Route::Home, Route::Send | Route::Pay { .. } | Route::Transaction { .. }) => true,
             (a, b) => a == b,
         };
         let color = if active {

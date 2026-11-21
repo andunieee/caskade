@@ -1,26 +1,85 @@
 //! Wallet state shared with the UI through context.
 
-use std::time::Duration;
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
+use bip39::Mnemonic;
 use freya::prelude::*;
 
 use crate::{
-    ark::{
-        Backend,
-        ConnectionConfig,
-        Snapshot,
-    },
+    ark::{Backend, BoardingStatus, ConnectionConfig, Snapshot, VtxoStatus},
+    price::Prices,
     state::Settings,
+    storage,
 };
 
-const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+/// Fallback refresh, the server subscription normally triggers refreshes as things happen.
+const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const PRICE_INTERVAL: Duration = Duration::from_secs(300);
+/// How long automatic renewal waits after a failure before trying again.
+const RENEW_RETRY: Duration = Duration::from_secs(600);
+/// VTXOs are renewed when less than this is left, or a quarter of their lifetime if shorter.
+const RENEW_BEFORE_SECS: i64 = 3 * 86_400;
 
 #[derive(Clone, Default, PartialEq)]
 pub enum Status {
     #[default]
     Connecting,
+    /// No recovery phrase yet: the user has to create or restore a wallet.
+    NoWallet,
     Ready,
     Failed(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OpKind {
+    Send,
+    Offboard,
+    Renew,
+    Settle,
+    Exit,
+    Claim,
+    MoveToArk,
+}
+
+impl OpKind {
+    pub fn running_text(self) -> &'static str {
+        match self {
+            OpKind::Send => "Sending payment…",
+            OpKind::Offboard => "Sending onchain in the next batch…",
+            OpKind::Renew => "Renewing coins in the next batch…",
+            OpKind::Settle => "Settling in the next batch…",
+            OpKind::Exit => "Broadcasting exit transactions…",
+            OpKind::Claim => "Claiming onchain…",
+            OpKind::MoveToArk => "Moving onchain funds to Ark…",
+        }
+    }
+
+    /// Whether this waits for a batch, which can take a while.
+    pub fn joins_batch(self) -> bool {
+        matches!(self, OpKind::Offboard | OpKind::Renew | OpKind::Settle)
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub enum OpState {
+    Running,
+    /// Finished, with the resulting transaction id if there is one.
+    Done(Option<String>),
+    Failed(String),
+}
+
+/// The one long running wallet action at a time: payments, batches and exits all compete for
+/// the same coins, so they never overlap.
+#[derive(Clone, PartialEq)]
+pub struct Operation {
+    pub id: u64,
+    pub kind: OpKind,
+    pub state: OpState,
+    /// Started by the wallet itself rather than the user.
+    pub automatic: bool,
 }
 
 #[derive(Clone, Default)]
@@ -31,12 +90,21 @@ pub struct Model {
     pub refreshing: bool,
     /// Error from the latest refresh, the previous snapshot stays visible.
     pub refresh_error: Option<String>,
+    pub operation: Option<Operation>,
+    pub backed_up: bool,
+    pub exit_started: bool,
+    renew_failed_at: Option<Instant>,
+    refresh_generation: u64,
+    applied_generation: u64,
 }
 
 #[derive(Clone, Copy)]
 pub struct Wallet {
     pub model: State<Model>,
+    pub prices: State<Prices>,
     reconnects: State<u32>,
+    next_op: State<u64>,
+    scope: ScopeId,
 }
 
 impl Wallet {
@@ -53,23 +121,230 @@ impl Wallet {
         self.model.read().snapshot.clone()
     }
 
+    pub fn operation(&self) -> Option<Operation> {
+        self.model.read().operation.clone()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.model
+            .read()
+            .operation
+            .as_ref()
+            .is_some_and(|op| op.state == OpState::Running)
+    }
+
+    /// Saves a new or restored recovery phrase and connects with it.
+    pub fn set_mnemonic(self, mnemonic: &Mnemonic, backed_up: bool) -> Result<(), String> {
+        storage::save_mnemonic(mnemonic, backed_up)?;
+        self.reconnect();
+        Ok(())
+    }
+
+    pub fn mark_backed_up(mut self) {
+        storage::set_backed_up(true);
+        self.model.write().backed_up = true;
+    }
+
+    /// Deletes the recovery phrase; the app goes back to the welcome screen.
+    pub fn wipe(self) -> Result<(), String> {
+        storage::wipe().map_err(|e| format!("could not wipe wallet: {e}"))?;
+        self.reconnect();
+        Ok(())
+    }
+
+    pub fn set_exit_started(mut self, started: bool) {
+        storage::set_exit_started(started);
+        self.model.write().exit_started = started;
+    }
+
+    pub fn dismiss_operation(mut self, id: u64) {
+        let mut model = self.model.write();
+        if model
+            .operation
+            .as_ref()
+            .is_some_and(|op| op.id == id && op.state != OpState::Running)
+        {
+            model.operation = None;
+        }
+    }
+
+    /// Starts `action` unless another operation is running, returning its id. It runs at the
+    /// app root, so its result survives leaving the screen that started it.
+    pub fn run<F>(self, kind: OpKind, action: impl FnOnce(Backend) -> F) -> Option<u64>
+    where
+        F: Future<Output = Result<Option<String>, String>> + 'static,
+    {
+        self.start(kind, false, action)
+    }
+
+    fn start<F>(
+        mut self,
+        kind: OpKind,
+        automatic: bool,
+        action: impl FnOnce(Backend) -> F,
+    ) -> Option<u64>
+    where
+        F: Future<Output = Result<Option<String>, String>> + 'static,
+    {
+        if self.busy() {
+            return None;
+        }
+        let backend = self.backend()?;
+        let id = {
+            let mut next = self.next_op.write();
+            *next += 1;
+            *next
+        };
+        self.model.write().operation = Some(Operation {
+            id,
+            kind,
+            state: OpState::Running,
+            automatic,
+        });
+        let future = action(backend);
+        spawn_in_scope(
+            async move {
+                let result = future.await;
+                {
+                    let mut model = self.model.write();
+                    if automatic {
+                        model.renew_failed_at = result.is_err().then(Instant::now);
+                    }
+                    if let Some(op) = model.operation.as_mut().filter(|op| op.id == id) {
+                        op.state = match result {
+                            Ok(txid) => OpState::Done(txid),
+                            Err(error) => OpState::Failed(error),
+                        };
+                    }
+                    // A successful automatic renewal needs no attention.
+                    if automatic
+                        && matches!(
+                            model.operation.as_ref().map(|o| &o.state),
+                            Some(OpState::Done(_))
+                        )
+                    {
+                        model.operation = None;
+                    }
+                }
+                self.refresh().await;
+            },
+            self.scope,
+        );
+        Some(id)
+    }
+
     /// Fetches a fresh snapshot, keeping the old one on failure.
     pub async fn refresh(mut self) {
         let Some(backend) = self.model.peek_state().backend.clone() else {
             return;
         };
-        self.model.write().refreshing = true;
+        let generation = {
+            let mut model = self.model.write();
+            model.refreshing = true;
+            model.refresh_generation += 1;
+            model.refresh_generation
+        };
         let result = backend.snapshot().await;
-        let mut model = self.model.write();
-        model.refreshing = false;
-        match result {
-            Ok(snapshot) => {
-                model.snapshot = Some(snapshot);
-                model.refresh_error = None;
+        {
+            let mut model = self.model.write();
+            // Overlapping refreshes may finish out of order, keep the newest.
+            if generation <= model.applied_generation || model.backend.as_ref() != Some(&backend) {
+                return;
             }
-            Err(error) => model.refresh_error = Some(error),
+            model.applied_generation = generation;
+            model.refreshing = generation != model.refresh_generation;
+            match result {
+                Ok(snapshot) => {
+                    model.snapshot = Some(snapshot);
+                    model.refresh_error = None;
+                }
+                Err(error) => model.refresh_error = Some(error),
+            }
+        }
+        self.maintain();
+    }
+
+    /// Renews expiring VTXOs and settles confirmed deposits in the background.
+    fn maintain(self) {
+        let (targets, dust) = {
+            let model = self.model.peek_state();
+            if model
+                .renew_failed_at
+                .is_some_and(|t| t.elapsed() < RENEW_RETRY)
+            {
+                return;
+            }
+            let Some(snapshot) = model.snapshot.as_ref() else {
+                return;
+            };
+            (
+                renewal_targets(snapshot, model.exit_started),
+                snapshot.server.dust_sat,
+            )
+        };
+        let Some((vtxos, boarding)) = targets else {
+            return;
+        };
+        log::info!(
+            "renewing {} VTXOs and {} boarding outputs (dust {dust})",
+            vtxos.len(),
+            boarding.len()
+        );
+        self.start(OpKind::Renew, true, move |backend| async move {
+            backend.settle_outputs(vtxos, boarding).await
+        });
+    }
+}
+
+/// The VTXOs and boarding outputs automatic renewal should settle, if any.
+pub fn renewal_targets(s: &Snapshot, exit_started: bool) -> Option<(Vec<String>, Vec<String>)> {
+    let now = jiff::Timestamp::now().as_second();
+    let lifetime = s
+        .vtxos
+        .iter()
+        .filter(|v| v.status != VtxoStatus::Recoverable)
+        .map(|v| v.expires_at - v.created_at)
+        .max()
+        .unwrap_or(0);
+    let threshold = RENEW_BEFORE_SECS.min(lifetime / 4);
+
+    let mut amount = 0;
+    let mut vtxos = Vec::new();
+    if !exit_started {
+        for vtxo in &s.vtxos {
+            if vtxo.status == VtxoStatus::Recoverable || vtxo.expires_at - now < threshold {
+                vtxos.push(vtxo.outpoint.clone());
+                amount += vtxo.amount_sat;
+            }
         }
     }
+    let boarding: Vec<String> = s
+        .boarding
+        .iter()
+        .filter(|b| b.status == BoardingStatus::Settleable)
+        .inspect(|b| amount += b.amount_sat)
+        .map(|b| b.outpoint.clone())
+        .collect();
+    if vtxos.is_empty() && boarding.is_empty() {
+        return None;
+    }
+
+    // Sub-dust coins can only be renewed together with others that carry enough value.
+    if amount < s.server.dust_sat {
+        if exit_started {
+            return None;
+        }
+        for vtxo in &s.vtxos {
+            if !vtxos.contains(&vtxo.outpoint) {
+                vtxos.push(vtxo.outpoint.clone());
+                amount += vtxo.amount_sat;
+            }
+        }
+        if amount < s.server.dust_sat {
+            return None;
+        }
+    }
+    Some((vtxos, boarding))
 }
 
 pub fn use_wallet() -> Wallet {
@@ -80,9 +355,29 @@ pub fn use_wallet() -> Wallet {
 /// Reconnects whenever the network or server settings change.
 pub fn use_wallet_provider(settings: State<Settings>) -> Wallet {
     let model = use_state(Model::default);
+    let prices = use_state(Prices::default);
     let reconnects = use_state(|| 0u32);
-    let wallet = Wallet { model, reconnects };
+    let next_op = use_state(|| 0u64);
+    let scope = use_hook(current_scope_id);
+    let wallet = Wallet {
+        model,
+        prices,
+        reconnects,
+        next_op,
+        scope,
+    };
     use_provide_context(move || wallet);
+
+    use_future(move || async move {
+        let mut prices = wallet.prices;
+        loop {
+            match crate::price::fetch().await {
+                Ok(fresh) => prices.set(fresh),
+                Err(e) => log::warn!("could not fetch prices: {e}"),
+            }
+            async_io::Timer::after(PRICE_INTERVAL).await;
+        }
+    });
 
     use_future(move || {
         let config = {
@@ -97,23 +392,46 @@ pub fn use_wallet_provider(settings: State<Settings>) -> Wallet {
 
         async move {
             let mut model = wallet.model;
-            *model.write() = Model::default();
+            *model.write() = Model {
+                backed_up: storage::is_backed_up(),
+                exit_started: storage::exit_started(),
+                ..Model::default()
+            };
 
-            match crate::ark::connect(config).await {
-                Ok(backend) => {
-                    let mut m = model.write();
-                    m.backend = Some(backend);
-                    m.status = Status::Ready;
+            let mnemonic = match storage::load_mnemonic() {
+                Ok(Some(mnemonic)) => mnemonic,
+                Ok(None) => {
+                    model.write().status = Status::NoWallet;
+                    return;
                 }
                 Err(error) => {
                     model.write().status = Status::Failed(error);
                     return;
                 }
+            };
+
+            let backend = match crate::ark::connect(config, mnemonic).await {
+                Ok(backend) => backend,
+                Err(error) => {
+                    model.write().status = Status::Failed(error);
+                    return;
+                }
+            };
+            {
+                let mut m = model.write();
+                m.backend = Some(backend.clone());
+                m.status = Status::Ready;
             }
 
+            let (sender, mut changes) = tokio::sync::mpsc::unbounded_channel();
+            let _watch = backend.watch(sender);
             loop {
                 wallet.refresh().await;
-                async_io::Timer::after(REFRESH_INTERVAL).await;
+                let timer = async_io::Timer::after(REFRESH_INTERVAL);
+                futures::future::select(Box::pin(timer), Box::pin(changes.recv())).await;
+                // Events come in bursts, give the server a moment and take them all at once.
+                async_io::Timer::after(Duration::from_millis(500)).await;
+                while changes.try_recv().is_ok() {}
             }
         }
     });

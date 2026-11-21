@@ -24,17 +24,10 @@ mod platform {
     use std::{
         cell::Cell,
         ffi::c_void,
-        sync::atomic::{
-            AtomicU32,
-            Ordering,
-        },
+        sync::atomic::{AtomicU32, Ordering},
     };
 
-    use freya::prelude::{
-        State,
-        WritableUtils,
-        use_state,
-    };
+    use freya::prelude::{State, WritableUtils, use_state};
 
     use super::Insets;
 

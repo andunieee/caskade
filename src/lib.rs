@@ -4,6 +4,7 @@ mod app;
 mod ark;
 mod format;
 mod insets;
+mod price;
 #[cfg(target_os = "android")]
 mod scanner;
 mod screens;
@@ -19,17 +20,10 @@ pub use app::app;
 fn android_main(droid_app: winit::platform::android::activity::AndroidApp) {
     use freya::{
         android::AndroidPlugin,
-        prelude::{
-            LaunchConfig,
-            WindowConfig,
-            launch,
-        },
+        prelude::{LaunchConfig, WindowConfig, launch},
     };
     use freya_winit::renderer::NativeEvent;
-    use winit::{
-        event_loop::EventLoop,
-        platform::android::EventLoopBuilderExtAndroid,
-    };
+    use winit::{event_loop::EventLoop, platform::android::EventLoopBuilderExtAndroid};
 
     if let Some(path) = droid_app.internal_data_path() {
         crate::storage::set_data_dir(path);
