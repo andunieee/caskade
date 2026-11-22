@@ -27,7 +27,7 @@ android/           Gradle project that wraps the Rust cdylib
 
 The Ark server is a Cassis network: `arkade` for `arkade.computer`, `arkade::mutinynet` for Mutinynet, `arkade::<host>` for any other server at the root of its host. Cassis gets no wallet of its own. Paying locks a VHTLC with an offchain send from the wallet's coins, being paid claims the VHTLC into the wallet's own address, and failed payments are refunded once they expire. The VHTLCs are built with `cassis-arkade`'s helpers, so they are the ones Cassis routers expect. The node keeps its database in `cassis/<id>/wallet.redb` in the data directory, and the wallet its records of payments and orders in `cassis/<id>/caskade.json` beside it.
 
-The page of an order is drawn by [`freya-hypereffect`](../freya-hypereffect) and the protocol is [`freya-cop`](../freya-cop).
+The page of an order is drawn by [`freya-hypereffect`](https://crates.io/crates/freya-hypereffect) and the protocol is [`freya-cop`](https://crates.io/crates/freya-cop).
 
 ## Desktop
 

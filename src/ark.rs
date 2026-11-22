@@ -41,7 +41,20 @@ use rand::{SeedableRng, rngs::StdRng};
 
 use crate::state::Network;
 
+/// rustls cannot pick a process-level `CryptoProvider` automatically when more than one provider
+/// feature is enabled. That is the case here: reqwest turns on `ring` while rustls' default
+/// features turn on `aws-lc-rs`. Install one explicitly before any TLS client is created.
+fn install_crypto_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Err(existing) = rustls::crypto::ring::default_provider().install_default() {
+            log::warn!("rustls crypto provider was already installed: {existing:?}");
+        }
+    });
+}
+
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    install_crypto_provider();
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

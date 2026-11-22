@@ -268,10 +268,9 @@ pub fn use_fiat() -> Fiat {
     Fiat { currency, price }
 }
 
-/// Copies `text` to the clipboards, the Linux primary selection included.
+/// Copies `text` to the clipboard.
 pub fn copy(text: &str) {
     let _ = Clipboard::set(text.to_string());
-    let _ = Clipboard::set_primary(text.to_string());
 }
 
 /// A small button that copies `text` and briefly shows a check mark.

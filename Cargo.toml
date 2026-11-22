@@ -5,13 +5,13 @@ edition = "2024"
 publish = false
 
 [dependencies]
-freya = { path = "../freya/crates/freya", features = [
+freya = { version = "0.6.0-alpha.1", features = [
   "router",
   "material-design",
   "icons-lucide",
   "engine",
 ] }
-freya-winit = { path = "../freya/crates/freya-winit" }
+freya-winit = "0.6.0-alpha.1"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 async-io = "2"
 log = "0.4"
@@ -21,6 +21,9 @@ ark-bdk-wallet = "0.12.1"
 bitcoin = "0.32.7"
 esplora-client = { version = "0.12", default-features = false, features = ["async", "async-https", "tokio"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "default-tls"] }
+# reqwest enables rustls' `ring` provider while rustls' defaults enable `aws-lc-rs`, so one of
+# them has to be installed at startup; see `ark::install_crypto_provider`.
+rustls = { version = "0.23", features = ["ring"] }
 serde_json = "1"
 futures = "0.3"
 bip39 = "2"
@@ -28,9 +31,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 rand = "0.8"
 anyhow = "1"
 jiff = "0.2"
-freya-hypereffect = { path = "../freya-hypereffect" }
-freya-cop = "0.1.0"
-hypereffect = { path = "../hypereffect/rust/hypereffect" }
+freya-hypereffect = "0.1.1"
+freya-cop = "0.1.1"
+hypereffect = "0.6.3"
 cassis-core = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2" }
 cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", features = ["arkade"] }
 cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", default-features = false, features = ["arkade"] }
@@ -58,28 +61,3 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "caskade"
 path = "src/main.rs"
-
-# freya-cop from crates.io must share the local freya (Linux primary clipboard) and hypereffect
-[patch.crates-io]
-freya = { path = "../freya/crates/freya" }
-freya-core = { path = "../freya/crates/freya-core" }
-freya-components = { path = "../freya/crates/freya-components" }
-freya-winit = { path = "../freya/crates/freya-winit" }
-freya-clipboard = { path = "../freya/crates/freya-clipboard" }
-freya-edit = { path = "../freya/crates/freya-edit" }
-freya-engine = { path = "../freya/crates/freya-engine" }
-freya-icons = { path = "../freya/crates/freya-icons" }
-freya-router = { path = "../freya/crates/freya-router" }
-freya-material-design = { path = "../freya/crates/freya-material-design" }
-freya-animation = { path = "../freya/crates/freya-animation" }
-freya-sdk = { path = "../freya/crates/freya-sdk" }
-freya-android = { path = "../freya/crates/freya-android" }
-torin = { path = "../freya/crates/torin" }
-ragnarok = { path = "../freya/crates/ragnarok" }
-tiny-cache = { path = "../freya/crates/tiny-cache" }
-tiny-diff = { path = "../freya/crates/tiny-diff" }
-tiny-notify = { path = "../freya/crates/tiny-notify" }
-pathgraph = { path = "../freya/crates/pathgraph" }
-freya-hypereffect = { path = "../freya-hypereffect" }
-freya-cop = { path = "../freya-cop" }
-hypereffect = { path = "../hypereffect/rust/hypereffect" }
