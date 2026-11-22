@@ -113,6 +113,8 @@ pub struct Settings {
     pub network: Network,
     pub ark_server: String,
     pub esplora: String,
+    /// The nostr relays Cassis routes are read from.
+    pub relays: Vec<String>,
     pub hide_balance: bool,
     pub dark_mode: bool,
 }
@@ -125,6 +127,10 @@ impl Settings {
             network,
             ark_server: network.default_ark_server().to_string(),
             esplora: network.default_esplora().to_string(),
+            relays: crate::cassis::DEFAULT_RELAYS
+                .iter()
+                .map(|r| (*r).to_string())
+                .collect(),
             hide_balance: false,
             dark_mode: true,
         }

@@ -106,6 +106,7 @@ impl Component for SettingsScreen {
                                     )),
                             ))
                             .child(section("Connection", ConnectionSettings))
+                            .child(section("Cassis", CassisSettings))
                             .child(section(
                                 "Security",
                                 rect()
@@ -280,6 +281,7 @@ impl Component for ConnectionSettings {
                                     unit: current.unit,
                                     hide_balance: current.hide_balance,
                                     dark_mode: current.dark_mode,
+                                    relays: current.relays.clone(),
                                     ..Settings::for_network(network)
                                 };
                                 ark_server.set(next.ark_server.clone());
@@ -358,6 +360,114 @@ impl Component for ConnectionSettings {
                             .span(status.0),
                     )
                     .child(text_button("Retry", ACCENT, move || wallet.reconnect())),
+            )
+    }
+}
+
+/// The wallet on Cassis, and the relays its payments find routes on.
+#[derive(PartialEq)]
+struct CassisSettings;
+
+impl Component for CassisSettings {
+    fn render(&self) -> impl IntoElement {
+        let mut settings = use_settings();
+        let wallet = use_wallet();
+        let current = settings.read().relays.join(", ");
+        let mut relays = use_state(|| current.clone());
+        let mut error = use_state(|| None::<String>);
+        let colors = palette();
+        let (cassis, cassis_error) = {
+            let model = wallet.model.read();
+            (model.cassis.clone(), model.cassis_error.clone())
+        };
+        let (status, color) = match (&cassis, cassis_error) {
+            (Some(c), _) => (format!("Paying and receiving on {}", c.network().0), POSITIVE),
+            (None, Some(e)) => (format!("Not on Cassis: {e}"), NEGATIVE),
+            (None, None) => ("Starting…".to_string(), ACCENT),
+        };
+
+        let mut save = move || {
+            let typed = relays.read().clone();
+            let mut list = Vec::new();
+            for relay in typed.split(',').map(str::trim).filter(|r| !r.is_empty()) {
+                match crate::cassis::normalize_relay(relay) {
+                    Some(relay) if !list.contains(&relay) => list.push(relay),
+                    Some(_) => {}
+                    None => {
+                        error.set(Some(format!("{relay} is not a wss:// relay")));
+                        return;
+                    }
+                }
+            }
+            if list.is_empty() {
+                error.set(Some("Add at least one relay.".to_string()));
+                return;
+            }
+            error.set(None);
+            relays.set(list.join(", "));
+            settings.write().relays = list;
+        };
+
+        rect()
+            .width(Size::fill())
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .content(Content::flex())
+                    .spacing(8.)
+                    .padding((12., 0.))
+                    .cross_align(Alignment::center())
+                    .child(
+                        rect()
+                            .width(Size::px(8.))
+                            .height(Size::px(8.))
+                            .corner_radius(4.)
+                            .background(color),
+                    )
+                    .child(
+                        paragraph()
+                            .width(Size::flex(1.))
+                            .font_size(13.)
+                            .color(colors.text_secondary)
+                            .span(status),
+                    ),
+            )
+            .maybe_child(cassis.map(|c| {
+                rect()
+                    .width(Size::fill())
+                    .child(divider())
+                    .child(copyable_row("Node", &c.node_id()))
+            }))
+            .child(divider())
+            .child(text_setting("Relays", relays, move |_| save()))
+            .child(
+                paragraph()
+                    .width(Size::fill())
+                    .padding((0., 0., 8., 0.))
+                    .font_size(12.)
+                    .color(colors.text_secondary)
+                    .span("Where Cassis routes are looked up when a payment needs one. Separate them with commas."),
+            )
+            .maybe_child(error.read().clone().map(|e| {
+                rect()
+                    .width(Size::fill())
+                    .padding((0., 0., 8., 0.))
+                    .child(banner(e, NEGATIVE))
+            }))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((4., 0., 12., 0.))
+                    .child(
+                        Button::new()
+                            .expanded()
+                            .width(Size::fill())
+                            .filled()
+                            .enabled(relays.read().trim() != current)
+                            .on_press(move |_| save())
+                            .child("Save relays"),
+                    ),
             )
     }
 }

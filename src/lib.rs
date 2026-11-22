@@ -2,6 +2,7 @@
 mod android;
 mod app;
 mod ark;
+mod cassis;
 mod format;
 mod insets;
 mod price;

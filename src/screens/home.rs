@@ -3,6 +3,7 @@ use freya::{icons::lucide, prelude::*, router::RouterContext};
 use crate::{
     app::Route,
     ark::{HistoryEntry, TxKind},
+    cassis::store::{Direction, PaymentStatus},
     format::*,
     ui::*,
     wallet::{OpState, Status, use_wallet},
@@ -443,14 +444,45 @@ impl Component for TransactionRow {
         let txid = tx.txid.clone();
 
         let incoming = tx.amount_sat > 0;
-        let (title, badge_icon, badge_color, network) = match tx.kind {
-            TxKind::Ark if incoming => ("Received", lucide::arrow_down_left(), POSITIVE, "Ark"),
-            TxKind::Ark => ("Sent", lucide::arrow_up_right(), NEGATIVE, "Ark"),
-            TxKind::Boarding => ("Deposit", lucide::arrow_down_left(), POSITIVE, "On-chain"),
-            TxKind::Settlement => ("Settlement", lucide::refresh_cw(), ACCENT, "Ark batch"),
-            TxKind::Offboard => ("Withdrawal", lucide::arrow_up_right(), NEGATIVE, "On-chain"),
+        let failed = tx
+            .cassis
+            .as_ref()
+            .is_some_and(|c| !c.refund && c.status == PaymentStatus::Failed);
+        let (title, badge_icon, badge_color, network) = match (&tx.cassis, tx.kind) {
+            (Some(c), _) => {
+                let who = c.peer.clone().or_else(|| c.description.clone());
+                let (title, badge, color) = if c.refund {
+                    ("Refund", lucide::undo_2(), POSITIVE)
+                } else if failed {
+                    ("Payment failed", lucide::x(), NEGATIVE)
+                } else if c.direction == Direction::Received {
+                    ("Received", lucide::arrow_down_left(), POSITIVE)
+                } else {
+                    ("Sent", lucide::arrow_up_right(), NEGATIVE)
+                };
+                let title = match who {
+                    Some(who) if !c.refund && !failed => who,
+                    _ => title.to_string(),
+                };
+                (title, badge, color, "Cassis")
+            }
+            (None, TxKind::Ark) if incoming => {
+                ("Received".to_string(), lucide::arrow_down_left(), POSITIVE, "Ark")
+            }
+            (None, TxKind::Ark) => ("Sent".to_string(), lucide::arrow_up_right(), NEGATIVE, "Ark"),
+            (None, TxKind::Boarding) => {
+                ("Deposit".to_string(), lucide::arrow_down_left(), POSITIVE, "On-chain")
+            }
+            (None, TxKind::Settlement) => {
+                ("Settlement".to_string(), lucide::refresh_cw(), ACCENT, "Ark batch")
+            }
+            (None, TxKind::Offboard) => {
+                ("Withdrawal".to_string(), lucide::arrow_up_right(), NEGATIVE, "On-chain")
+            }
         };
-        let amount_color = if incoming {
+        let amount_color = if failed {
+            colors.text_secondary
+        } else if incoming {
             POSITIVE
         } else {
             colors.text_primary

@@ -1,21 +1,75 @@
 use freya::{animation::*, clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
 
-use crate::{app::Route, ark::parse_destination, state::Network, ui::*};
+use freya_cop::CopUri;
+
+use crate::{
+    app::Route,
+    ark::{on_runtime, parse_destination},
+    format::{format_relative, shorten},
+    screens::{FlowRequest, use_pending_order},
+    state::Network,
+    ui::*,
+    wallet::use_wallet,
+};
 
 const VIEWFINDER: f32 = 260.;
 
-/// Opens the payment screen for `raw`, or reports why it can't be paid.
-fn open_address(raw: &str, network: Network, mut error: State<Option<String>>) {
-    match parse_destination(raw, network.bitcoin()) {
-        Ok(destination) => {
-            error.set(None);
-            let _ = RouterContext::get().push(Route::Pay {
-                kind: destination.kind.id().to_string(),
-                address: destination.address,
-                amount: destination.amount_sat.unwrap_or(0),
-            });
+/// Where a scanned or pasted text leads.
+#[derive(Clone, Copy)]
+struct Opener {
+    network: Network,
+    error: State<Option<String>>,
+    /// Looking up the order a web address publishes.
+    resolving: State<bool>,
+    pending_order: State<Option<FlowRequest>>,
+}
+
+impl Opener {
+    /// Opens the payment screen or the order for `raw`, or reports why it can't be paid.
+    fn open(mut self, raw: &str) {
+        let text = raw.trim().to_string();
+        if text.to_ascii_lowercase().starts_with("cop://") {
+            match CopUri::parse(&text) {
+                Ok(uri) => self.open_order(uri),
+                Err(e) => self.error.set(Some(e.to_string())),
+            }
+            return;
         }
-        Err(message) => error.set(Some(message)),
+        let message = match parse_destination(&text, self.network.bitcoin()) {
+            Ok(destination) => {
+                self.error.set(None);
+                let _ = RouterContext::get().push(Route::Pay {
+                    kind: destination.kind.id().to_string(),
+                    address: destination.address,
+                    amount: destination.amount_sat.unwrap_or(0),
+                });
+                return;
+            }
+            Err(message) => message,
+        };
+        // A web address may publish an order (`<link rel="cassis-order">`).
+        if !text.contains('.') || text.contains(char::is_whitespace) || *self.resolving.peek() {
+            self.error.set(Some(message));
+            return;
+        }
+        self.resolving.set(true);
+        self.error.set(None);
+        spawn(async move {
+            let resolved =
+                on_runtime(async move { freya_cop::resolve(&text).await.map_err(|e| e.to_string()) })
+                    .await;
+            self.resolving.set(false);
+            match resolved {
+                Ok(uri) => self.open_order(uri),
+                Err(e) => self.error.set(Some(format!("{message}. As a web address: {e}"))),
+            }
+        });
+    }
+
+    fn open_order(mut self, uri: CopUri) {
+        self.error.set(None);
+        self.pending_order.set(Some(FlowRequest { uri, session: None }));
+        let _ = RouterContext::get().push(Route::Order);
     }
 }
 
@@ -24,11 +78,63 @@ pub struct SendScreen;
 
 impl Component for SendScreen {
     fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
         let manual = use_state(String::new);
         let error = use_state(|| None::<String>);
+        let resolving = use_state(|| false);
+        let mut pending_order = use_pending_order();
         let colors = palette();
         let network = use_settings().read().network;
         let has_manual = !manual.read().trim().is_empty();
+        let opener = Opener {
+            network,
+            error,
+            resolving,
+            pending_order,
+        };
+        let orders = wallet.cassis().map(|c| c.orders()).unwrap_or_default();
+        let recent: Vec<Element> = orders
+            .into_iter()
+            .take(8)
+            .filter_map(|order| {
+                let uri = CopUri::parse(&order.uri).ok()?;
+                let title = order
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| shorten(&uri.endpoint, 8, 8));
+                let session = order.session.clone();
+                Some(
+                    rect()
+                        .key(&order.session)
+                        .horizontal()
+                        .width(Size::fill())
+                        .content(Content::flex())
+                        .padding((10., 0.))
+                        .spacing(12.)
+                        .cross_align(Alignment::center())
+                        .on_press(move |_| {
+                            pending_order.set(Some(FlowRequest {
+                                uri: uri.clone(),
+                                session: Some(session.clone()),
+                            }));
+                            let _ = RouterContext::get().push(Route::Order);
+                        })
+                        .child(icon_badge(lucide::store(), 36., ACCENT, ACCENT.with_a(36)))
+                        .child(
+                            rect()
+                                .width(Size::flex(1.))
+                                .child(label().max_lines(1).text(title))
+                                .child(
+                                    label()
+                                        .font_size(12.)
+                                        .color(colors.text_secondary)
+                                        .text(format_relative(order.last_opened as i64)),
+                                ),
+                        )
+                        .into_element(),
+                )
+            })
+            .collect();
 
         #[cfg(target_os = "android")]
         {
@@ -37,7 +143,7 @@ impl Component for SendScreen {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    open_address(&contents, network, error);
+                    opener.open(&contents);
                 }
             });
         }
@@ -55,7 +161,7 @@ impl Component for SendScreen {
                     .child(Scanner)
                     .child(label().font_size(13.).color(colors.text_secondary).text(
                         if cfg!(target_os = "android") {
-                            "Tap the viewfinder and point the camera at an Ark or Bitcoin address."
+                            "Tap the viewfinder and point the camera at an address or an order."
                         } else {
                             "Scanning is only available on Android. Paste an address instead."
                         },
@@ -66,7 +172,7 @@ impl Component for SendScreen {
                             .width(Size::fill())
                             .filled()
                             .on_press(move |_| match Clipboard::get() {
-                                Ok(text) => open_address(&text, network, error),
+                                Ok(text) => opener.open(&text),
                                 Err(_) => {
                                     let mut error = error;
                                     error.set(Some("Clipboard is empty".to_string()))
@@ -78,7 +184,7 @@ impl Component for SendScreen {
                                     .spacing(8.)
                                     .cross_align(Alignment::center())
                                     .child(icon(lucide::clipboard_paste(), 18., Color::WHITE))
-                                    .child("Paste address"),
+                                    .child("Paste"),
                             ),
                     )
                     .child(
@@ -100,8 +206,8 @@ impl Component for SendScreen {
                     .child(
                         Input::new(manual)
                             .width(Size::fill())
-                            .placeholder("Ark address, Bitcoin address or bitcoin: link")
-                            .on_submit(move |text: String| open_address(&text, network, error)),
+                            .placeholder("Ark or Bitcoin address, cop:// order or web address")
+                            .on_submit(move |text: String| opener.open(&text)),
                     )
                     .maybe_child(
                         error
@@ -114,10 +220,13 @@ impl Component for SendScreen {
                             .expanded()
                             .width(Size::fill())
                             .outline()
-                            .enabled(has_manual)
-                            .on_press(move |_| open_address(&manual.read(), network, error))
-                            .child("Continue"),
-                    ),
+                            .enabled(has_manual && !resolving())
+                            .on_press(move |_| opener.open(&manual.read()))
+                            .child(if resolving() { "Looking up the order…" } else { "Continue" }),
+                    )
+                    .maybe(!recent.is_empty(), |el| {
+                        el.child(section("Recent orders", rect().width(Size::fill()).children(recent)))
+                    }),
             )
     }
 }

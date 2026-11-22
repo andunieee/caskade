@@ -1,4 +1,5 @@
-//! Files kept in the app data directory: the recovery phrase and the settings.
+//! Files kept in the app data directory: the recovery phrase, the settings and the records of
+//! Cassis payments (see [`crate::cassis::store`]).
 //!
 //! The recovery phrase is stored as plain text with owner-only permissions. On Android
 //! the directory is private to the app, but the phrase is not encrypted at rest.
@@ -18,7 +19,7 @@ pub fn set_data_dir(path: PathBuf) {
     let _ = DATA_DIR.set(path);
 }
 
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     DATA_DIR.get().cloned().unwrap_or_else(default_data_dir)
 }
 
@@ -34,7 +35,7 @@ fn default_data_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
-fn write_private(name: &str, contents: &str) -> io::Result<()> {
+pub(crate) fn write_private(name: &str, contents: &str) -> io::Result<()> {
     use std::io::Write;
 
     fs::create_dir_all(data_dir())?;
@@ -50,7 +51,7 @@ fn write_private(name: &str, contents: &str) -> io::Result<()> {
     fs::rename(temp, data_dir().join(name))
 }
 
-fn read(name: &str) -> Option<String> {
+pub(crate) fn read(name: &str) -> Option<String> {
     fs::read_to_string(data_dir().join(name)).ok()
 }
 
@@ -188,6 +189,15 @@ pub fn load_settings() -> Settings {
     if let Some(esplora) = get("esplora") {
         settings.esplora = esplora.to_string();
     }
+    if let Some(relays) = get("relays") {
+        let relays: Vec<String> = relays
+            .split(',')
+            .filter_map(crate::cassis::normalize_relay)
+            .collect();
+        if !relays.is_empty() {
+            settings.relays = relays;
+        }
+    }
     settings.hide_balance = get("hide_balance") == Some("true");
     settings.dark_mode = get("dark_mode") != Some("false");
     settings
@@ -195,12 +205,13 @@ pub fn load_settings() -> Settings {
 
 pub fn save_settings(settings: &Settings) {
     let text = format!(
-        "network={}\ncurrency={}\nunit={}\nark_server={}\nesplora={}\nhide_balance={}\ndark_mode={}\n",
+        "network={}\ncurrency={}\nunit={}\nark_server={}\nesplora={}\nrelays={}\nhide_balance={}\ndark_mode={}\n",
         settings.network.id(),
         settings.currency,
         unit_id(settings.unit),
         settings.ark_server,
         settings.esplora,
+        settings.relays.join(","),
         settings.hide_balance,
         settings.dark_mode,
     );

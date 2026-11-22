@@ -36,7 +36,7 @@ pub fn icon_badge(bytes: Bytes, size: f32, color: Color, background: Color) -> R
 }
 
 /// Screen title row, with an optional back button.
-pub fn page_header(title: &'static str, back: bool) -> Rect {
+pub fn page_header(title: impl Into<String>, back: bool) -> Rect {
     let colors = palette();
     rect()
         .horizontal()
@@ -58,7 +58,9 @@ pub fn page_header(title: &'static str, back: bool) -> Rect {
             label()
                 .font_size(24.)
                 .font_weight(FontWeight::BOLD)
-                .text(title),
+                .max_lines(1)
+                .text_overflow(TextOverflow::Ellipsis)
+                .text(title.into()),
         )
 }
 

@@ -1,6 +1,15 @@
 use freya::{icons::lucide, prelude::*};
 
-use crate::{ark::TxKind, format::*, ui::*, wallet::use_wallet};
+use crate::{
+    ark::TxKind,
+    cassis::{
+        CassisInfo,
+        store::{Direction, PaymentStatus},
+    },
+    format::*,
+    ui::*,
+    wallet::use_wallet,
+};
 
 #[derive(PartialEq)]
 pub struct TransactionScreen {
@@ -52,11 +61,30 @@ impl Component for TransactionScreen {
                 "Coins sent onchain through an Ark batch. The id is the batch's commitment transaction.",
             ),
         };
-        let status = match (tx.kind, tx.pending) {
-            (TxKind::Ark, true) => "Pre-confirmed, settles in the next batch",
-            (TxKind::Ark, false) => "Settled",
-            (_, true) => "Waiting for an onchain confirmation",
-            (_, false) => "Confirmed",
+        let (title, explanation) = match &tx.cassis {
+            Some(c) if c.refund => (
+                "Cassis refund",
+                "A Cassis payment that did not go through, taken back once its HTLC expired.",
+            ),
+            Some(c) if c.direction == Direction::Received => (
+                "Received with Cassis",
+                "A Cassis payment into this wallet, claimed from the HTLC the payer locked to it.",
+            ),
+            Some(_) => (
+                "Sent with Cassis",
+                "A Cassis payment: the coins were locked in an HTLC the payee claims by revealing the payment's secret.",
+            ),
+            None => (title, explanation),
+        };
+        // A Cassis payment that never locked coins has no Ark transaction.
+        let has_txid = !tx.txid.starts_with("cassis:");
+        let status = match (&tx.cassis, tx.kind, tx.pending) {
+            (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Pending => "Waiting for the payee",
+            (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Failed => "Failed",
+            (_, TxKind::Ark, true) => "Pre-confirmed, settles in the next batch",
+            (_, TxKind::Ark, false) => "Settled",
+            (_, _, true) => "Waiting for an onchain confirmation",
+            (_, _, false) => "Confirmed",
         };
         let explorer = tx
             .kind
@@ -108,16 +136,18 @@ impl Component for TransactionScreen {
                                 "Time",
                                 tx.time.map_or("Unconfirmed".to_string(), format_time),
                             ))
-                            .child(divider())
-                            .child(copyable_row(
-                                if tx.kind.onchain() {
-                                    "Onchain transaction id"
-                                } else {
-                                    "Ark transaction id"
-                                },
-                                &tx.txid,
-                            )),
+                            .maybe(has_txid, |el| {
+                                el.child(divider()).child(copyable_row(
+                                    if tx.kind.onchain() {
+                                        "Onchain transaction id"
+                                    } else {
+                                        "Ark transaction id"
+                                    },
+                                    &tx.txid,
+                                ))
+                            }),
                     ))
+                    .maybe_child(tx.cassis.as_ref().map(|c| cassis_details(c, unit)))
                     .child(
                         paragraph()
                             .width(Size::fill())
@@ -149,4 +179,32 @@ impl Component for TransactionScreen {
             )
             .into_element()
     }
+}
+
+fn cassis_details(c: &CassisInfo, unit: crate::state::Unit) -> Rect {
+    let mut rows = Vec::new();
+    if let Some(peer) = &c.peer {
+        let key = if c.direction == Direction::Sent { "To" } else { "From" };
+        rows.push(kv_row(key, peer.clone()));
+    }
+    if let Some(description) = &c.description {
+        rows.push(kv_row("For", description.clone()));
+    }
+    rows.push(kv_row("Amount", format_amount(c.amount_sat as i64, unit)));
+    if c.fee_sat > 0 {
+        rows.push(kv_row("Routing fee", format_amount(c.fee_sat as i64, unit)));
+    }
+    if let Some(error) = &c.error {
+        rows.push(kv_row("Error", error.clone()));
+    }
+    rows.push(copyable_row("Payment hash", &c.payment_hash));
+
+    let mut content = rect().width(Size::fill());
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            content = content.child(divider());
+        }
+        content = content.child(row);
+    }
+    section("Cassis payment", content)
 }

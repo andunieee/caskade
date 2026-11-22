@@ -1,0 +1,522 @@
+use std::{cell::RefCell, rc::Rc};
+
+use freya::{icons::lucide, prelude::*};
+use freya_cop::{CopEvent, CopSession, CopUri, CopView, InvoiceOffer, InvoiceRequest};
+
+use crate::{
+    cassis::{Cassis, PaymentNotes, PaymentOffer, store::Order},
+    format::*,
+    ui::*,
+    wallet::{OpKind, OpState, use_wallet},
+};
+
+/// An order flow to open: a new one, or an earlier one by its session.
+#[derive(Clone, PartialEq)]
+pub struct FlowRequest {
+    pub uri: CopUri,
+    pub session: Option<String>,
+}
+
+/// The flow the order screen opens next, set by whoever navigates there.
+#[derive(Clone, Copy)]
+pub struct PendingOrder(pub State<Option<FlowRequest>>);
+
+pub fn use_pending_order() -> State<Option<FlowRequest>> {
+    use_consume::<PendingOrder>().0
+}
+
+/// What the wallet asks the payer, over the page.
+#[derive(Clone, PartialEq)]
+enum Sheet {
+    Pay {
+        offer: PaymentOffer,
+        memo: Option<String>,
+    },
+    /// The server offers money.
+    Receive {
+        request: InvoiceRequest,
+        receivable: bool,
+    },
+    Message(Result<String, String>),
+}
+
+/// An order flow: the server's page, and the wallet's own screens for what it asks to be paid.
+#[derive(PartialEq)]
+pub struct OrderScreen;
+
+impl Component for OrderScreen {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let mut pending = use_pending_order();
+        let sheet = use_state(|| None::<Sheet>);
+
+        // The session lives as long as this screen: leaving it ends the flow.
+        let session = use_hook(move || {
+            let request = pending.write().take()?;
+            let session = CopSession::open(
+                &crate::ark::runtime(),
+                request.uri,
+                request.session,
+                None,
+            );
+            if let Some(cassis) = wallet.peek_cassis() {
+                remember(&cassis, &session);
+            }
+            Some(Rc::new(RefCell::new(session)))
+        });
+        let Some(session) = session else {
+            return rect()
+                .expanded()
+                .child(page_header("Order", true))
+                .child(
+                    rect()
+                        .padding(16.)
+                        .child(banner("There is no order to open.", NEGATIVE)),
+                )
+                .into_element();
+        };
+
+        let on_event = {
+            let session = session.clone();
+            move |event: CopEvent| {
+                let cassis = wallet.peek_cassis();
+                if let Some(cassis) = &cassis {
+                    remember(cassis, &session.borrow());
+                }
+                handle_event(cassis, sheet, event);
+            }
+        };
+
+        let (name, endpoint, via_relay) = {
+            let mut s = session.borrow_mut();
+            let name = s.name();
+            (name, s.uri().endpoint.clone(), s.uri().relay.is_some())
+        };
+        let colors = palette();
+
+        rect()
+            .expanded()
+            .child(
+                ScrollView::new()
+                    .width(Size::fill())
+                    .height(Size::fill())
+                    .child(page_header(
+                        name.clone().unwrap_or_else(|| "Order".to_string()),
+                        true,
+                    ))
+                    .child(
+                        rect()
+                            .width(Size::fill())
+                            .padding((0., 16., 24., 16.))
+                            .spacing(14.)
+                            .child(
+                                // What identifies a server is its key, not what it calls itself.
+                                rect()
+                                    .horizontal()
+                                    .width(Size::fill())
+                                    .spacing(8.)
+                                    .cross_align(Alignment::center())
+                                    .child(icon(lucide::shield_check(), 16., colors.text_secondary))
+                                    .child(
+                                        label()
+                                            .font_size(12.)
+                                            .color(colors.text_secondary)
+                                            .max_lines(1)
+                                            .text(format!(
+                                                "Server {}{}",
+                                                shorten(&endpoint, 8, 8),
+                                                if via_relay { " · custom relay" } else { "" }
+                                            )),
+                                    ),
+                            )
+                            .child(CopView::new(session.clone(), on_event)),
+                    ),
+            )
+            .maybe_child(sheet.read().clone().map(|s| {
+                SheetView {
+                    sheet: s,
+                    state: sheet,
+                    session: session.clone(),
+                    peer: name,
+                }
+                .into_element()
+            }))
+            .into_element()
+    }
+}
+
+/// Keep the flow in the list of orders, so it can be reopened with the same session.
+fn remember(cassis: &Cassis, session: &CopSession) {
+    cassis.remember_order(Order {
+        session: session.session().to_string(),
+        uri: session.uri().to_string(),
+        name: session.uri().name().map(str::to_string),
+        last_opened: jiff::Timestamp::now().as_second() as u64,
+    });
+}
+
+fn handle_event(cassis: Option<Cassis>, mut sheet: State<Option<Sheet>>, event: CopEvent) {
+    let Some(cassis) = cassis else {
+        if !matches!(event, CopEvent::Closed(_)) {
+            sheet.set(Some(Sheet::Message(Err(
+                "This wallet is not on Cassis yet, see Settings.".to_string(),
+            ))));
+        }
+        return;
+    };
+    match event {
+        CopEvent::Invoice(InvoiceOffer { invoice, memo }) => sheet.set(Some(match cassis.offer(invoice) {
+            Ok(offer) => Sheet::Pay { offer, memo },
+            Err(e) => Sheet::Message(Err(e)),
+        })),
+        CopEvent::InvoiceRequest(request) => {
+            let receivable = cassis.can_receive_from(&request.networks);
+            sheet.set(Some(Sheet::Receive {
+                request,
+                receivable,
+            }));
+        }
+        CopEvent::Closed(_) => {}
+    }
+}
+
+fn overlay(content: impl Into<Element>) -> Rect {
+    rect()
+        .layer(Layer::Overlay)
+        .position(Position::new_global().top(0.).left(0.))
+        .width(Size::window_percent(100.))
+        .height(Size::window_percent(100.))
+        .center()
+        .padding(16.)
+        .background(Color::BLACK.with_a(170))
+        .child(content)
+}
+
+fn wide_button(text: impl Into<String>) -> Button {
+    Button::new()
+        .expanded()
+        .width(Size::fill())
+        .child(text.into())
+}
+
+struct SheetView {
+    sheet: Sheet,
+    state: State<Option<Sheet>>,
+    session: Rc<RefCell<CopSession>>,
+    peer: Option<String>,
+}
+
+impl PartialEq for SheetView {
+    fn eq(&self, other: &Self) -> bool {
+        self.sheet == other.sheet
+            && self.state == other.state
+            && Rc::ptr_eq(&self.session, &other.session)
+            && self.peer == other.peer
+    }
+}
+
+impl Component for SheetView {
+    fn render(&self) -> impl IntoElement {
+        let colors = palette();
+        let mut state = self.state;
+        let card = rect()
+            .vertical()
+            .width(Size::fill())
+            .max_width(Size::px(440.))
+            .padding(20.)
+            .spacing(14.)
+            .corner_radius(20.)
+            .background(colors.surface_secondary);
+
+        match &self.sheet {
+            Sheet::Pay { offer, memo } => overlay(card.child(PayCard {
+                offer: offer.clone(),
+                memo: memo.clone(),
+                state,
+                peer: self.peer.clone(),
+                cop_session: self.session.borrow().session().to_string(),
+            })),
+            Sheet::Receive {
+                request,
+                receivable,
+            } => overlay(card.child(ReceiveCard {
+                request: request.clone(),
+                receivable: *receivable,
+                state,
+                session: self.session.clone(),
+                peer: self.peer.clone(),
+            })),
+            Sheet::Message(result) => {
+                let (text, color) = match result {
+                    Ok(t) => (t.clone(), POSITIVE),
+                    Err(e) => (e.clone(), NEGATIVE),
+                };
+                overlay(
+                    card.child(banner(text, color)).child(
+                        wide_button("Close")
+                            .outline()
+                            .on_press(move |_| state.set(None)),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/// The wallet's payment screen: amount and payee from the invoice, never from the page.
+#[derive(PartialEq)]
+struct PayCard {
+    offer: PaymentOffer,
+    memo: Option<String>,
+    state: State<Option<Sheet>>,
+    peer: Option<String>,
+    cop_session: String,
+}
+
+impl Component for PayCard {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let settings = use_settings();
+        let fiat = use_fiat();
+        let colors = palette();
+        let unit = settings.read().unit;
+        let mut my_op = use_state(|| None::<u64>);
+        let mut start_error = use_state(|| None::<String>);
+        let mut state = self.state;
+        let offer = self.offer.clone();
+
+        let op = wallet.operation().filter(|op| Some(op.id) == my_op());
+        let running = op.as_ref().is_some_and(|op| op.state == OpState::Running);
+        let spendable = wallet.snapshot().map(|s| s.spendable_sat()).unwrap_or(0);
+        let enough = spendable >= offer.amount_sat;
+        let amount = format_amount(offer.amount_sat as i64, unit);
+
+        let close = move |_| {
+            if let Some(id) = my_op() {
+                wallet.dismiss_operation(id);
+            }
+            state.set(None);
+        };
+
+        if let Some(OpState::Done(_)) = op.as_ref().map(|op| &op.state) {
+            return rect()
+                .width(Size::fill())
+                .spacing(14.)
+                .cross_align(Alignment::center())
+                .child(icon_badge(lucide::check(), 72., POSITIVE, POSITIVE.with_a(40)))
+                .child(
+                    label()
+                        .font_size(22.)
+                        .font_weight(FontWeight::BOLD)
+                        .text("Payment sent"),
+                )
+                .child(label().color(colors.text_secondary).text(amount))
+                .child(wide_button("Done").filled().on_press(close))
+                .into_element();
+        }
+
+        let pay = {
+            let offer = offer.clone();
+            let notes = PaymentNotes {
+                peer: self.peer.clone(),
+                memo: self.memo.clone(),
+                cop_session: Some(self.cop_session.clone()),
+            };
+            move |_| {
+                let Some(cassis) = wallet.cassis() else {
+                    start_error.set(Some("This wallet is not on Cassis.".to_string()));
+                    return;
+                };
+                let (offer, notes) = (offer.clone(), notes.clone());
+                let relays = settings.read().relays.clone();
+                match wallet.run(OpKind::Cassis, move |_| async move {
+                    cassis.pay(&offer, notes, relays).await
+                }) {
+                    Some(id) => {
+                        start_error.set(None);
+                        my_op.set(Some(id));
+                    }
+                    None => start_error.set(Some(
+                        "Another wallet operation is running. Wait for it to finish.".to_string(),
+                    )),
+                }
+            }
+        };
+        let failure = match op.map(|op| op.state) {
+            Some(OpState::Failed(e)) => Some(e),
+            _ => None,
+        };
+
+        rect()
+            .width(Size::fill())
+            .spacing(14.)
+            .child(
+                label()
+                    .font_size(13.)
+                    .color(colors.text_secondary)
+                    .text("Payment request"),
+            )
+            .child(
+                rect()
+                    .spacing(2.)
+                    .child(
+                        label()
+                            .font_size(34.)
+                            .font_weight(FontWeight::BOLD)
+                            .text(amount),
+                    )
+                    .child(
+                        label()
+                            .font_size(13.)
+                            .color(colors.text_secondary)
+                            .text(fiat.text(offer.amount_sat as i64)),
+                    ),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .child(kv_row("To", shorten(&offer.payee, 8, 8)))
+                    .maybe_child(offer.description.clone().map(|d| kv_row("For", d)))
+                    .maybe_child(self.memo.clone().map(|m| kv_row("Note", m)))
+                    .child(kv_row(
+                        "Route",
+                        if offer.direct {
+                            "Direct, on this Ark server"
+                        } else {
+                            "Through Cassis routers"
+                        },
+                    ))
+                    .child(kv_row("Expires", format_time(offer.expires_at as i64))),
+            )
+            .maybe_child((!enough && !running).then(|| {
+                banner(
+                    format!(
+                        "Not enough funds: {} spendable.",
+                        format_amount(spendable as i64, unit)
+                    ),
+                    NEGATIVE,
+                )
+            }))
+            .maybe_child(failure.map(|e| banner(format!("Payment failed: {e}"), NEGATIVE)))
+            .maybe_child(start_error.read().clone().map(|e| banner(e, NEGATIVE)))
+            .child(
+                wide_button(if running { "Paying…" } else { "Pay" })
+                    .filled()
+                    .enabled(enough && !running && !wallet.busy())
+                    .on_press(pay),
+            )
+            .child(
+                wide_button("Not now")
+                    .flat()
+                    .enabled(!running)
+                    .on_press(close),
+            )
+            .into_element()
+    }
+}
+
+/// The server offers money: the wallet makes an invoice for it, if the payer accepts.
+struct ReceiveCard {
+    request: InvoiceRequest,
+    receivable: bool,
+    state: State<Option<Sheet>>,
+    session: Rc<RefCell<CopSession>>,
+    peer: Option<String>,
+}
+
+impl PartialEq for ReceiveCard {
+    fn eq(&self, other: &Self) -> bool {
+        self.request == other.request
+            && self.receivable == other.receivable
+            && self.state == other.state
+            && Rc::ptr_eq(&self.session, &other.session)
+            && self.peer == other.peer
+    }
+}
+
+impl Component for ReceiveCard {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let unit = use_settings().read().unit;
+        let colors = palette();
+        let mut busy = use_state(|| false);
+        let mut state = self.state;
+        let request = self.request.clone();
+        let amount = format_amount(request.amount_sat as i64, unit);
+
+        let accept = {
+            let (request, session, peer, amount) = (
+                request.clone(),
+                self.session.clone(),
+                self.peer.clone(),
+                amount.clone(),
+            );
+            move |_| {
+                let Some(cassis) = wallet.cassis() else {
+                    return;
+                };
+                busy.set(true);
+                let (request, session, peer, amount) =
+                    (request.clone(), session.clone(), peer.clone(), amount.clone());
+                spawn(async move {
+                    let outcome = cassis
+                        .invoice_for_offer(
+                            request.amount_sat,
+                            request.memo.clone(),
+                            request.expires_in,
+                            peer,
+                        )
+                        .await;
+                    busy.set(false);
+                    state.set(Some(Sheet::Message(outcome.map(|invoice| {
+                        session.borrow_mut().send_invoice(invoice);
+                        format!("Invoice sent. {amount} will arrive when the server pays it.")
+                    }))));
+                });
+            }
+        };
+        let network = wallet
+            .cassis()
+            .map(|c| c.network().0.clone())
+            .unwrap_or_default();
+
+        rect()
+            .width(Size::fill())
+            .spacing(14.)
+            .child(
+                label()
+                    .font_size(13.)
+                    .color(colors.text_secondary)
+                    .text("The server offers you"),
+            )
+            .child(
+                label()
+                    .font_size(34.)
+                    .font_weight(FontWeight::BOLD)
+                    .color(POSITIVE)
+                    .text(amount),
+            )
+            .maybe_child(request.memo.clone().map(|m| kv_row("For", m)))
+            .maybe_child((!self.receivable).then(|| {
+                banner(
+                    format!(
+                        "It can only pay on {}, and this wallet is on {network}.",
+                        request.networks.join(", ")
+                    ),
+                    NEGATIVE,
+                )
+            }))
+            .child(
+                wide_button(if busy() { "Making the invoice…" } else { "Accept" })
+                    .filled()
+                    .enabled(self.receivable && !busy())
+                    .on_press(accept),
+            )
+            .child(
+                wide_button("Decline")
+                    .flat()
+                    .enabled(!busy())
+                    .on_press(move |_| state.set(None)),
+            )
+    }
+}

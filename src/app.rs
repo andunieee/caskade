@@ -50,6 +50,8 @@ pub fn app() -> impl IntoElement {
     use_init_theme(move || wallet_theme(settings.peek().dark_mode));
     use_provide_context(move || settings);
     use_side_effect(move || crate::storage::save_settings(&settings.read()));
+    let pending_order = use_state(|| None::<FlowRequest>);
+    use_provide_context(move || PendingOrder(pending_order));
     let wallet = use_wallet_provider(settings);
 
     if wallet.model.read().status == Status::NoWallet {
@@ -74,6 +76,8 @@ pub enum Route {
         Send,
         #[route("/pay/:kind/:address/:amount", PayScreen)]
         Pay { kind: String, address: String, amount: u64 },
+        #[route("/order", OrderScreen)]
+        Order,
         #[route("/tx/:txid", TransactionScreen)]
         Transaction { txid: String },
         #[route("/receive", ReceiveScreen)]
@@ -152,7 +156,10 @@ impl Component for NavTab {
         let colors = palette();
 
         let active = match (&self.route, &current) {
-            (Route::Home, Route::Send | Route::Pay { .. } | Route::Transaction { .. }) => true,
+            (
+                Route::Home,
+                Route::Send | Route::Pay { .. } | Route::Order | Route::Transaction { .. },
+            ) => true,
             (a, b) => a == b,
         };
         let color = if active {

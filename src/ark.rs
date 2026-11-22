@@ -49,6 +49,11 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
         .expect("failed to start tokio runtime")
 });
 
+/// The tokio runtime, for what needs to start its own tasks on it (Cassis order flows).
+pub(crate) fn runtime() -> tokio::runtime::Handle {
+    RUNTIME.handle().clone()
+}
+
 /// Runs `future` on the tokio runtime and awaits the result from any executor.
 pub(crate) async fn on_runtime<T: Send + 'static>(
     future: impl Future<Output = T> + Send + 'static,
@@ -94,7 +99,10 @@ fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
-type ArkClient = ark_client::Client<Esplora, BdkWallet, InMemorySwapStorage>;
+pub(crate) type ArkClient = ark_client::Client<Esplora, BdkWallet, InMemorySwapStorage>;
+
+/// Tags the derivation of the key Cassis HTLCs are claimed and refunded with.
+const HTLC_KEY_TAG: &[u8] = b"caskade/cassis-htlc";
 
 #[derive(Clone)]
 pub struct ConnectionConfig {
@@ -284,6 +292,8 @@ pub struct HistoryEntry {
     /// Unix seconds, `None` while an onchain transaction is unconfirmed.
     pub time: Option<i64>,
     pub pending: bool,
+    /// The Cassis payment this transaction made, see [`crate::cassis::Cassis::annotate`].
+    pub cassis: Option<crate::cassis::CassisInfo>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -415,6 +425,28 @@ const ONCHAIN_DUST_SAT: u64 = 546;
 impl Backend {
     fn inner(&self) -> Arc<Inner> {
         self.0.clone()
+    }
+
+    /// The SDK client. Only for code already running on the runtime.
+    pub(crate) fn client(&self) -> &ArkClient {
+        &self.0.client
+    }
+
+    /// Timestamp of the chain tip: what the server holds timestamp locktimes against.
+    pub(crate) async fn tip_time(&self) -> Result<u64, String> {
+        self.0.esplora.tip_time().await
+    }
+
+    /// The key Cassis HTLCs are locked to when paying this wallet, and refunded with when it
+    /// pays. It derives from the recovery phrase, so the phrase also recovers stuck HTLCs.
+    pub(crate) fn htlc_keypair(&self) -> Keypair {
+        let mut tagged = HTLC_KEY_TAG.to_vec();
+        tagged.extend_from_slice(&self.0.xpriv.private_key.secret_bytes());
+        tagged.extend_from_slice(self.0.xpriv.chain_code.as_bytes());
+        let digest = bitcoin::hashes::sha256::Hash::hash(&tagged);
+        let secret = bitcoin::secp256k1::SecretKey::from_slice(digest.as_byte_array())
+            .expect("a hash is a valid key, but for a chance of 2^-128");
+        Keypair::from_secret_key(&Secp256k1::new(), &secret)
     }
 
     /// Fetches everything the UI shows.
@@ -1220,6 +1252,7 @@ fn history_entry(tx: history::Transaction) -> HistoryEntry {
         amount_sat,
         time: tx.created_at(),
         pending,
+        cassis: None,
     }
 }
 
@@ -1413,6 +1446,16 @@ impl Esplora {
                 None => TxState::Missing,
             },
         )
+    }
+
+    async fn tip_time(&self) -> Result<u64, String> {
+        let hash = self.client.get_tip_hash().await.map_err(describe)?;
+        let header = self
+            .client
+            .get_header_by_hash(&hash)
+            .await
+            .map_err(describe)?;
+        Ok(u64::from(header.time))
     }
 
     /// Block time and confirmation count of a confirmed transaction.

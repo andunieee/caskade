@@ -10,6 +10,7 @@ use freya::prelude::*;
 
 use crate::{
     ark::{Backend, BoardingStatus, ConnectionConfig, Snapshot, VtxoStatus},
+    cassis::Cassis,
     price::Prices,
     state::Settings,
     storage,
@@ -42,6 +43,8 @@ pub enum OpKind {
     Exit,
     Claim,
     MoveToArk,
+    /// Paying a Cassis invoice: its HTLC is locked from the wallet's coins.
+    Cassis,
 }
 
 impl OpKind {
@@ -54,6 +57,7 @@ impl OpKind {
             OpKind::Exit => "Broadcasting exit transactions…",
             OpKind::Claim => "Claiming onchain…",
             OpKind::MoveToArk => "Moving onchain funds to Ark…",
+            OpKind::Cassis => "Paying with Cassis…",
         }
     }
 
@@ -86,6 +90,10 @@ pub struct Operation {
 pub struct Model {
     pub status: Status,
     pub backend: Option<Backend>,
+    /// The wallet on Cassis, once its node is up.
+    pub cassis: Option<Cassis>,
+    /// Why the wallet is not on Cassis.
+    pub cassis_error: Option<String>,
     pub snapshot: Option<Snapshot>,
     pub refreshing: bool,
     /// Error from the latest refresh, the previous snapshot stays visible.
@@ -115,6 +123,15 @@ impl Wallet {
 
     pub fn backend(&self) -> Option<Backend> {
         self.model.read().backend.clone()
+    }
+
+    pub fn cassis(&self) -> Option<Cassis> {
+        self.model.read().cassis.clone()
+    }
+
+    /// [`Self::cassis`], without subscribing to changes.
+    pub fn peek_cassis(&self) -> Option<Cassis> {
+        self.model.peek_state().cassis.clone()
     }
 
     pub fn snapshot(&self) -> Option<Snapshot> {
@@ -244,7 +261,11 @@ impl Wallet {
             model.refresh_generation += 1;
             model.refresh_generation
         };
-        let result = backend.snapshot().await;
+        let cassis = self.model.peek_state().cassis.clone();
+        let mut result = backend.snapshot().await;
+        if let (Ok(snapshot), Some(cassis)) = (&mut result, cassis) {
+            cassis.annotate(&mut snapshot.history).await;
+        }
         {
             let mut model = self.model.write();
             // Overlapping refreshes may finish out of order, keep the newest.
@@ -410,7 +431,8 @@ pub fn use_wallet_provider(settings: State<Settings>) -> Wallet {
                 }
             };
 
-            let backend = match crate::ark::connect(config, mnemonic).await {
+            let server = config.ark_server.clone();
+            let backend = match crate::ark::connect(config, mnemonic.clone()).await {
                 Ok(backend) => backend,
                 Err(error) => {
                     model.write().status = Status::Failed(error);
@@ -422,6 +444,28 @@ pub fn use_wallet_provider(settings: State<Settings>) -> Wallet {
                 m.backend = Some(backend.clone());
                 m.status = Status::Ready;
             }
+
+            // The wallet works without Cassis: it starts alongside, and failing only shows in the
+            // settings.
+            spawn({
+                let backend = backend.clone();
+                async move {
+                    let result = crate::cassis::open(backend.clone(), server, mnemonic).await;
+                    if model.peek_state().backend.as_ref() != Some(&backend) {
+                        return;
+                    }
+                    match result {
+                        Ok(cassis) => {
+                            model.write().cassis = Some(cassis);
+                            wallet.refresh().await;
+                        }
+                        Err(error) => {
+                            log::warn!("not on Cassis: {error}");
+                            model.write().cassis_error = Some(error);
+                        }
+                    }
+                }
+            });
 
             let (sender, mut changes) = tokio::sync::mpsc::unbounded_channel();
             let _watch = backend.watch(sender);
