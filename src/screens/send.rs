@@ -56,19 +56,24 @@ impl Opener {
         self.error.set(None);
         spawn(async move {
             let resolved =
-                on_runtime(async move { freya_cop::resolve(&text).await.map_err(|e| e.to_string()) })
-                    .await;
+                on_runtime(
+                    async move { freya_cop::resolve(&text).await.map_err(|e| e.to_string()) },
+                )
+                .await;
             self.resolving.set(false);
             match resolved {
                 Ok(uri) => self.open_order(uri),
-                Err(e) => self.error.set(Some(format!("{message}. As a web address: {e}"))),
+                Err(e) => self
+                    .error
+                    .set(Some(format!("{message}. As a web address: {e}"))),
             }
         });
     }
 
     fn open_order(mut self, uri: CopUri) {
         self.error.set(None);
-        self.pending_order.set(Some(FlowRequest { uri, session: None }));
+        self.pending_order
+            .set(Some(FlowRequest { uri, session: None }));
         let _ = RouterContext::get().push(Route::Order);
     }
 }
@@ -225,10 +230,17 @@ impl Component for SendScreen {
                             .outline()
                             .enabled(has_manual && !resolving())
                             .on_press(move |_| opener.open(&manual.read()))
-                            .child(if resolving() { "Looking up the order…" } else { "Continue" }),
+                            .child(if resolving() {
+                                "Looking up the order…"
+                            } else {
+                                "Continue"
+                            }),
                     )
                     .maybe(!recent.is_empty(), |el| {
-                        el.child(section("Recent orders", rect().width(Size::fill()).children(recent)))
+                        el.child(section(
+                            "Recent orders",
+                            rect().width(Size::fill()).children(recent),
+                        ))
                     }),
             )
     }

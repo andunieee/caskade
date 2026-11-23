@@ -66,7 +66,9 @@ pub fn network_id(server: &str) -> Result<NetworkId, String> {
     let id = NetworkId::parse(&spec)?;
     // `arkade::<host>` names `https://<host>` (`http` on loopback), and nothing else.
     if id.param().is_some_and(|p| p != "mutinynet") && id.host_url().ok().as_deref() != Some(url) {
-        return Err(format!("{url} is not at the root of its host, so it has no Cassis network"));
+        return Err(format!(
+            "{url} is not at the root of its host, so it has no Cassis network"
+        ));
     }
     Ok(id)
 }
@@ -126,7 +128,11 @@ pub async fn open(backend: Backend, server: String, mnemonic: Mnemonic) -> Resul
     on_runtime(async move {
         let network = network_id(&server)?;
         let (node, store) = node_for(&mnemonic).await?;
-        let htlcs = Arc::new(ArkHtlcs::new(network.clone(), backend.clone(), store.clone()));
+        let htlcs = Arc::new(ArkHtlcs::new(
+            network.clone(),
+            backend.clone(),
+            store.clone(),
+        ));
         node.set_funder(network.clone(), htlcs.clone());
         node.set_receiver(network.clone(), htlcs);
         log::info!("on Cassis as {} on {network}", node.iroh_peer_id());
@@ -498,7 +504,11 @@ mod tests {
 
     #[test]
     fn payments_go_on_their_transactions_or_on_their_own() {
-        let mut history = vec![ark("lock", -102, 60), ark("refund", 102, 90), ark("other", 5, 10)];
+        let mut history = vec![
+            ark("lock", -102, 60),
+            ark("refund", 102, 90),
+            ark("other", 5, 10),
+        ];
         let paid = Payment {
             txid: Some("lock".into()),
             ..payment("aa", Direction::Sent, PaymentStatus::Failed)

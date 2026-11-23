@@ -98,7 +98,10 @@ impl ArkHtlcs {
     }
 
     /// Every VTXO at the VHTLC address, spent or not.
-    async fn outpoints(&self, script: &VhtlcScript) -> Result<Vec<VirtualTxOutPoint>, NetworkError> {
+    async fn outpoints(
+        &self,
+        script: &VhtlcScript,
+    ) -> Result<Vec<VirtualTxOutPoint>, NetworkError> {
         self.backend
             .client()
             .get_virtual_tx_outpoints(std::iter::once(script.address()))
@@ -120,7 +123,10 @@ impl ArkHtlcs {
 
     /// The preimage a spend of the VHTLC revealed, if one was a claim; `Some(None)` if it was
     /// only refunded, `None` while nothing spent it.
-    async fn revealed(&self, script: &VhtlcScript) -> Result<Option<Option<Bytes32>>, NetworkError> {
+    async fn revealed(
+        &self,
+        script: &VhtlcScript,
+    ) -> Result<Option<Option<Bytes32>>, NetworkError> {
         let mut refunded = false;
         for outpoint in self.outpoints(script).await? {
             let Some(txid) = outpoint.is_spent.then_some(outpoint.ark_txid).flatten() else {
@@ -128,10 +134,11 @@ impl ArkHtlcs {
             };
             let txs = tokio::time::timeout(
                 RPC_TIMEOUT,
-                self.backend
-                    .client()
-                    .network_client()
-                    .get_virtual_txs(vec![txid.to_string()], None, None),
+                self.backend.client().network_client().get_virtual_txs(
+                    vec![txid.to_string()],
+                    None,
+                    None,
+                ),
             )
             .await
             .map_err(|_| failed("get_virtual_txs timed out"))?
@@ -245,7 +252,10 @@ impl ArkHtlcs {
         if outpoints.is_empty() {
             return Ok(());
         }
-        log::info!("renewing {} coins before locking a Cassis HTLC", outpoints.len());
+        log::info!(
+            "renewing {} coins before locking a Cassis HTLC",
+            outpoints.len()
+        );
         client
             .settle_vtxos(&mut rand::rngs::OsRng, &outpoints, &[])
             .await
@@ -264,7 +274,10 @@ impl ArkHtlcs {
 fn signer(
     keypair: Keypair,
     preimage: Option<[u8; 32]>,
-) -> impl Fn(&mut psbt::Input, Message) -> Result<Vec<(schnorr::Signature, XOnlyPublicKey)>, ark_core::Error>
+) -> impl Fn(
+    &mut psbt::Input,
+    Message,
+) -> Result<Vec<(schnorr::Signature, XOnlyPublicKey)>, ark_core::Error>
 + Clone {
     move |input: &mut psbt::Input, message: Message| {
         if let Some(preimage) = preimage {
@@ -315,8 +328,9 @@ impl OutgoingHtlcs for ArkHtlcs {
         }
         let txid = self.spend(&options, &script, Amount::ZERO, None).await?;
         log::info!("refunded Cassis HTLC {}: {txid}", htlc.payment_hash);
-        self.store
-            .update(&htlc.payment_hash.to_string(), |p| p.refund_txid = Some(txid.to_string()));
+        self.store.update(&htlc.payment_hash.to_string(), |p| {
+            p.refund_txid = Some(txid.to_string())
+        });
         Ok(())
     }
 }
@@ -328,7 +342,9 @@ impl HtlcFunder for ArkHtlcs {
             target: receiver, ..
         } = &request.target
         else {
-            return Err(NetworkError::invalid("arkade HTLCs are locked to an x-only key"));
+            return Err(NetworkError::invalid(
+                "arkade HTLCs are locked to an x-only key",
+            ));
         };
         let operator = self.operator().await?;
         let amount_sat = sats_for_msat(request.amount_msat);
@@ -375,7 +391,10 @@ impl HtlcFunder for ArkHtlcs {
         let txid = self
             .backend
             .client()
-            .send(vec![SendReceiver::bitcoin(address, Amount::from_sat(amount_sat))])
+            .send(vec![SendReceiver::bitcoin(
+                address,
+                Amount::from_sat(amount_sat),
+            )])
             .await
             .map_err(|e| failed(format!("lock: {e}")))?;
         log::info!(
@@ -416,7 +435,9 @@ impl HtlcReceiver for ArkHtlcs {
 
     async fn verify_incoming(&self, htlc: &Htlc) -> Result<(), NetworkError> {
         if !htlc.descriptor.pays(&self.claim_target()) {
-            return Err(NetworkError::invalid("HTLC is not addressed to this wallet"));
+            return Err(NetworkError::invalid(
+                "HTLC is not addressed to this wallet",
+            ));
         }
         let operator = self.operator().await?;
         let options = vhtlc_options(htlc, operator.signer)?;
@@ -448,7 +469,10 @@ impl HtlcReceiver for ArkHtlcs {
     async fn claim_incoming(&self, htlc: &Htlc, preimage: Bytes32) -> Result<(), NetworkError> {
         let (options, script) = self.script(htlc).await?;
         let amount = Amount::from_sat(sats_for_msat(htlc.amount_msat));
-        let txid = match self.spend(&options, &script, amount, Some(preimage.0)).await {
+        let txid = match self
+            .spend(&options, &script, amount, Some(preimage.0))
+            .await
+        {
             Ok(txid) => txid.to_string(),
             // An earlier attempt whose answer was lost claimed it.
             Err(error) => match self.revealed(&script).await {

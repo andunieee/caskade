@@ -130,16 +130,26 @@ impl Store {
 
     /// Adds `payment`, or replaces the one with its payment hash.
     pub fn upsert(&self, payment: Payment) {
-        self.change(|c| match c.payments.iter_mut().find(|p| p.payment_hash == payment.payment_hash) {
-            Some(existing) => *existing = payment,
-            None => c.payments.push(payment),
+        self.change(|c| {
+            match c
+                .payments
+                .iter_mut()
+                .find(|p| p.payment_hash == payment.payment_hash)
+            {
+                Some(existing) => *existing = payment,
+                None => c.payments.push(payment),
+            }
         });
     }
 
     /// Edits the payment with `payment_hash`, if there is one.
     pub fn update(&self, payment_hash: &str, edit: impl FnOnce(&mut Payment)) {
         self.change(|c| {
-            if let Some(payment) = c.payments.iter_mut().find(|p| p.payment_hash == payment_hash) {
+            if let Some(payment) = c
+                .payments
+                .iter_mut()
+                .find(|p| p.payment_hash == payment_hash)
+            {
                 edit(payment);
             }
         });

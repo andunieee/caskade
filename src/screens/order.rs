@@ -53,12 +53,8 @@ impl Component for OrderScreen {
         // The session lives as long as this screen: leaving it ends the flow.
         let session = use_hook(move || {
             let request = pending.write().take()?;
-            let session = CopSession::open(
-                &crate::ark::runtime(),
-                request.uri,
-                request.session,
-                None,
-            );
+            let session =
+                CopSession::open(&crate::ark::runtime(), request.uri, request.session, None);
             if let Some(cassis) = wallet.peek_cassis() {
                 remember(&cassis, &session);
             }
@@ -165,10 +161,12 @@ fn handle_event(cassis: Option<Cassis>, mut sheet: State<Option<Sheet>>, event: 
         return;
     };
     match event {
-        CopEvent::Invoice(InvoiceOffer { invoice, memo }) => sheet.set(Some(match cassis.offer(invoice) {
-            Ok(offer) => Sheet::Pay { offer, memo },
-            Err(e) => Sheet::Message(Err(e)),
-        })),
+        CopEvent::Invoice(InvoiceOffer { invoice, memo }) => {
+            sheet.set(Some(match cassis.offer(invoice) {
+                Ok(offer) => Sheet::Pay { offer, memo },
+                Err(e) => Sheet::Message(Err(e)),
+            }))
+        }
         CopEvent::InvoiceRequest(request) => {
             let receivable = cassis.can_receive_from(&request.networks);
             sheet.set(Some(Sheet::Receive {
@@ -304,7 +302,12 @@ impl Component for PayCard {
                 .width(Size::fill())
                 .spacing(14.)
                 .cross_align(Alignment::center())
-                .child(icon_badge(lucide::check(), 72., POSITIVE, POSITIVE.with_a(40)))
+                .child(icon_badge(
+                    lucide::check(),
+                    72.,
+                    POSITIVE,
+                    POSITIVE.with_a(40),
+                ))
                 .child(
                     label()
                         .font_size(22.)
@@ -457,8 +460,12 @@ impl Component for ReceiveCard {
                     return;
                 };
                 busy.set(true);
-                let (request, session, peer, amount) =
-                    (request.clone(), session.clone(), peer.clone(), amount.clone());
+                let (request, session, peer, amount) = (
+                    request.clone(),
+                    session.clone(),
+                    peer.clone(),
+                    amount.clone(),
+                );
                 spawn(async move {
                     let outcome = cassis
                         .invoice_for_offer(
@@ -508,10 +515,14 @@ impl Component for ReceiveCard {
                 )
             }))
             .child(
-                wide_button(if busy() { "Making the invoice…" } else { "Accept" })
-                    .filled()
-                    .enabled(self.receivable && !busy())
-                    .on_press(accept),
+                wide_button(if busy() {
+                    "Making the invoice…"
+                } else {
+                    "Accept"
+                })
+                .filled()
+                .enabled(self.receivable && !busy())
+                .on_press(accept),
             )
             .child(
                 wide_button("Decline")

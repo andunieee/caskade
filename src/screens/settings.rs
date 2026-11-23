@@ -368,7 +368,10 @@ impl Component for CassisSettings {
             (model.cassis.clone(), model.cassis_error.clone())
         };
         let (status, color) = match (&cassis, cassis_error) {
-            (Some(c), _) => (format!("Paying and receiving on {}", c.network().0), POSITIVE),
+            (Some(c), _) => (
+                format!("Paying and receiving on {}", c.network().0),
+                POSITIVE,
+            ),
             (None, Some(e)) => (format!("Not on Cassis: {e}"), NEGATIVE),
             (None, None) => ("Starting…".to_string(), ACCENT),
         };

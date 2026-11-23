@@ -471,19 +471,36 @@ impl Component for TransactionRow {
                 };
                 (title, badge, color, "Cassis")
             }
-            (None, TxKind::Ark) if incoming => {
-                ("Received".to_string(), lucide::arrow_down_left(), POSITIVE, "Ark")
-            }
-            (None, TxKind::Ark) => ("Sent".to_string(), lucide::arrow_up_right(), NEGATIVE, "Ark"),
-            (None, TxKind::Boarding) => {
-                ("Deposit".to_string(), lucide::arrow_down_left(), POSITIVE, "On-chain")
-            }
-            (None, TxKind::Settlement) => {
-                ("Settlement".to_string(), lucide::refresh_cw(), ACCENT, "Ark batch")
-            }
-            (None, TxKind::Offboard) => {
-                ("Withdrawal".to_string(), lucide::arrow_up_right(), NEGATIVE, "On-chain")
-            }
+            (None, TxKind::Ark) if incoming => (
+                "Received".to_string(),
+                lucide::arrow_down_left(),
+                POSITIVE,
+                "Ark",
+            ),
+            (None, TxKind::Ark) => (
+                "Sent".to_string(),
+                lucide::arrow_up_right(),
+                NEGATIVE,
+                "Ark",
+            ),
+            (None, TxKind::Boarding) => (
+                "Deposit".to_string(),
+                lucide::arrow_down_left(),
+                POSITIVE,
+                "On-chain",
+            ),
+            (None, TxKind::Settlement) => (
+                "Settlement".to_string(),
+                lucide::refresh_cw(),
+                ACCENT,
+                "Ark batch",
+            ),
+            (None, TxKind::Offboard) => (
+                "Withdrawal".to_string(),
+                lucide::arrow_up_right(),
+                NEGATIVE,
+                "On-chain",
+            ),
         };
         let amount_color = if failed {
             colors.text_secondary

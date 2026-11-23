@@ -79,7 +79,9 @@ impl Component for TransactionScreen {
         // A Cassis payment that never locked coins has no Ark transaction.
         let has_txid = !tx.txid.starts_with("cassis:");
         let status = match (&tx.cassis, tx.kind, tx.pending) {
-            (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Pending => "Waiting for the payee",
+            (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Pending => {
+                "Waiting for the payee"
+            }
             (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Failed => "Failed",
             (_, TxKind::Ark, true) => "Pre-confirmed, settles in the next batch",
             (_, TxKind::Ark, false) => "Settled",
@@ -185,7 +187,11 @@ impl Component for TransactionScreen {
 fn cassis_details(c: &CassisInfo, unit: crate::state::Unit) -> Rect {
     let mut rows = Vec::new();
     if let Some(peer) = &c.peer {
-        let key = if c.direction == Direction::Sent { "To" } else { "From" };
+        let key = if c.direction == Direction::Sent {
+            "To"
+        } else {
+            "From"
+        };
         rows.push(kv_row(key, peer.clone()));
     }
     if let Some(description) = &c.description {
