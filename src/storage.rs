@@ -182,17 +182,7 @@ pub fn load_settings() -> Settings {
     }) {
         settings.unit = unit;
     }
-    // The network is compiled in, not a setting. Ignore server URLs saved by a build for another
-    // network, so an old settings file can never point this build at the wrong chain.
-    let same_network = get("network").is_none_or(|id| id == Network::CURRENT.id());
-    if same_network {
-        if let Some(server) = get("ark_server") {
-            settings.ark_server = server.to_string();
-        }
-        if let Some(esplora) = get("esplora") {
-            settings.esplora = esplora.to_string();
-        }
-    }
+    // The network and its servers are compiled in, not settings.
     if let Some(relays) = get("relays") {
         let relays: Vec<String> = relays
             .split(',')
@@ -209,12 +199,9 @@ pub fn load_settings() -> Settings {
 
 pub fn save_settings(settings: &Settings) {
     let text = format!(
-        "network={}\ncurrency={}\nunit={}\nark_server={}\nesplora={}\nrelays={}\nhide_balance={}\ndark_mode={}\n",
-        Network::CURRENT.id(),
+        "currency={}\nunit={}\nrelays={}\nhide_balance={}\ndark_mode={}\n",
         settings.currency,
         unit_id(settings.unit),
-        settings.ark_server,
-        settings.esplora,
         settings.relays.join(","),
         settings.hide_balance,
         settings.dark_mode,

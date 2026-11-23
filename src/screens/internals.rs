@@ -27,10 +27,8 @@ impl Component for InternalsScreen {
     fn render(&self) -> impl IntoElement {
         let settings = use_settings();
         let wallet = use_wallet();
-        let (unit, ark_server) = {
-            let s = settings.read();
-            (s.unit, s.ark_server.clone())
-        };
+        let unit = settings.read().unit;
+        let ark_server = Network::CURRENT.default_ark_server();
         let network = Network::CURRENT;
         let mut selected = use_state(Vec::<String>::new);
         let mut batch_fee = use_state(|| Load::<u64>::Idle);

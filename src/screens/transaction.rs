@@ -7,6 +7,7 @@ use crate::{
         store::{Direction, PaymentStatus},
     },
     format::*,
+    state::Network,
     ui::*,
     wallet::use_wallet,
 };
@@ -22,10 +23,8 @@ impl Component for TransactionScreen {
         let settings = use_settings();
         let fiat = use_fiat();
         let colors = palette();
-        let (unit, esplora) = {
-            let s = settings.read();
-            (s.unit, s.esplora.clone())
-        };
+        let unit = settings.read().unit;
+        let esplora = Network::CURRENT.default_esplora();
         let tx = wallet
             .snapshot()
             .and_then(|s| s.history.into_iter().find(|t| t.txid == self.txid));
@@ -91,7 +90,7 @@ impl Component for TransactionScreen {
         let explorer = tx
             .kind
             .onchain()
-            .then(|| explorer_tx_url(&esplora, &tx.txid))
+            .then(|| explorer_tx_url(esplora, &tx.txid))
             .flatten();
 
         ScrollView::new()

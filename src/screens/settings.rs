@@ -4,10 +4,10 @@ use crate::{
     app::wallet_theme,
     format::format_amount,
     screens::{VerifyPhrase, seed_grid},
-    state::{Currency, Network, Unit},
+    state::{Currency, Unit},
     storage,
     ui::*,
-    wallet::{Status, use_wallet},
+    wallet::use_wallet,
 };
 
 /// The word to type to confirm wiping the wallet.
@@ -110,7 +110,6 @@ impl Component for SettingsScreen {
                                         .cursor(CursorIcon::Pointer),
                                     )),
                             ))
-                            .child(section("Connection", ConnectionSettings))
                             .child(section("Cassis", CassisSettings))
                             .child(section(
                                 "Security",
@@ -211,142 +210,6 @@ impl Component for SettingsScreen {
                             on_close: EventHandler::new(move |_| dialog.set(None)),
                         }),
                     }),
-            )
-    }
-}
-
-/// Network and server URLs. URLs are applied with Save, which reconnects.
-#[derive(PartialEq)]
-struct ConnectionSettings;
-
-impl Component for ConnectionSettings {
-    fn render(&self) -> impl IntoElement {
-        let mut settings = use_settings();
-        let wallet = use_wallet();
-        let s = settings.read().clone();
-        let mut ark_server = use_state(|| s.ark_server.clone());
-        let mut esplora = use_state(|| s.esplora.clone());
-        let mut error = use_state(|| None::<String>);
-        let colors = palette();
-
-        let changed =
-            ark_server.read().trim() != s.ark_server || esplora.read().trim() != s.esplora;
-        let defaults = s.ark_server == Network::CURRENT.default_ark_server()
-            && s.esplora == Network::CURRENT.default_esplora();
-        let status = {
-            let model = wallet.model.read();
-            match &model.status {
-                Status::Connecting => ("Connecting…".to_string(), ACCENT),
-                Status::Ready if model.refresh_error.is_some() => (
-                    format!(
-                        "Connected, but syncing failed: {}",
-                        model.refresh_error.clone().unwrap_or_default()
-                    ),
-                    NEGATIVE,
-                ),
-                Status::Ready => (format!("Connected to {}", Network::CURRENT), POSITIVE),
-                Status::Failed(e) => (format!("Could not connect: {e}"), NEGATIVE),
-                Status::NoWallet => ("No wallet".to_string(), colors.text_secondary),
-            }
-        };
-
-        let save = move || {
-            let (ark, explorer) = (
-                ark_server.read().trim().to_string(),
-                esplora.read().trim().to_string(),
-            );
-            for (name, url) in [("Ark server", &ark), ("Esplora server", &explorer)] {
-                if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() < 10 {
-                    error.set(Some(format!("{name} must be an http:// or https:// URL")));
-                    return;
-                }
-            }
-            error.set(None);
-            let mut s = settings.write();
-            s.ark_server = ark;
-            s.esplora = explorer;
-        };
-        let mut save_ark = save;
-        let mut save_esplora = save;
-        let mut save_button = save;
-
-        rect()
-            .width(Size::fill())
-            .child(setting_row(
-                "Network",
-                "Fixed when this build was compiled",
-                label().text(Network::CURRENT.to_string()),
-            ))
-            .child(divider())
-            .child(text_setting("Ark server", ark_server, move |_| save_ark()))
-            .child(text_setting("Esplora server", esplora, move |_| {
-                save_esplora()
-            }))
-            .maybe_child(error.read().clone().map(|e| {
-                rect()
-                    .width(Size::fill())
-                    .padding((0., 0., 8., 0.))
-                    .child(banner(e, NEGATIVE))
-            }))
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .content(Content::flex())
-                    .spacing(8.)
-                    .padding((4., 0., 12., 0.))
-                    .child(
-                        Button::new()
-                            .cursor(CursorIcon::Pointer)
-                            .expanded()
-                            .width(Size::flex(1.))
-                            .filled()
-                            .enabled(changed)
-                            .on_press(move |_| save_button())
-                            .child("Save & reconnect"),
-                    )
-                    .child(
-                        Button::new()
-                            .cursor(CursorIcon::Pointer)
-                            .expanded()
-                            .width(Size::flex(1.))
-                            .enabled(!defaults || changed)
-                            .on_press(move |_| {
-                                let network = Network::CURRENT;
-                                ark_server.set(network.default_ark_server().to_string());
-                                esplora.set(network.default_esplora().to_string());
-                                error.set(None);
-                                let mut s = settings.write();
-                                s.ark_server = network.default_ark_server().to_string();
-                                s.esplora = network.default_esplora().to_string();
-                            })
-                            .child("Reset to defaults"),
-                    ),
-            )
-            .child(divider())
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .content(Content::flex())
-                    .spacing(8.)
-                    .padding((12., 0.))
-                    .cross_align(Alignment::center())
-                    .child(
-                        rect()
-                            .width(Size::px(8.))
-                            .height(Size::px(8.))
-                            .corner_radius(4.)
-                            .background(status.1),
-                    )
-                    .child(
-                        paragraph()
-                            .width(Size::flex(1.))
-                            .font_size(13.)
-                            .color(colors.text_secondary)
-                            .span(status.0),
-                    )
-                    .child(text_button("Retry", ACCENT, move || wallet.reconnect())),
             )
     }
 }

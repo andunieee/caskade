@@ -56,7 +56,7 @@ pub fn app() -> impl IntoElement {
     use_side_effect(move || crate::storage::save_settings(&settings.read()));
     let pending_order = use_state(|| None::<FlowRequest>);
     use_provide_context(move || PendingOrder(pending_order));
-    let wallet = use_wallet_provider(settings);
+    let wallet = use_wallet_provider();
 
     if wallet.model.read().status == Status::NoWallet {
         return rect()

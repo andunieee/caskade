@@ -12,7 +12,7 @@ use crate::{
     ark::{Backend, BoardingStatus, ConnectionConfig, Snapshot, VtxoStatus},
     cassis::Cassis,
     price::Prices,
-    state::{Network, Settings},
+    state::Network,
     storage,
 };
 
@@ -373,8 +373,7 @@ pub fn use_wallet() -> Wallet {
 }
 
 /// Creates the wallet, connects to the Ark server and keeps the snapshot fresh.
-/// Reconnects whenever the network or server settings change.
-pub fn use_wallet_provider(settings: State<Settings>) -> Wallet {
+pub fn use_wallet_provider() -> Wallet {
     let model = use_state(Model::default);
     let prices = use_state(Prices::default);
     let reconnects = use_state(|| 0u32);
@@ -401,13 +400,10 @@ pub fn use_wallet_provider(settings: State<Settings>) -> Wallet {
     });
 
     use_future(move || {
-        let config = {
-            let s = settings.read();
-            ConnectionConfig {
-                network: Network::CURRENT,
-                ark_server: s.ark_server.clone(),
-                esplora: s.esplora.clone(),
-            }
+        let config = ConnectionConfig {
+            network: Network::CURRENT,
+            ark_server: Network::CURRENT.default_ark_server().to_string(),
+            esplora: Network::CURRENT.default_esplora().to_string(),
         };
         let _ = reconnects.read();
 

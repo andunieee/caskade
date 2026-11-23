@@ -129,8 +129,6 @@ impl fmt::Display for Network {
 pub struct Settings {
     pub currency: Currency,
     pub unit: Unit,
-    pub ark_server: String,
-    pub esplora: String,
     /// The nostr relays Cassis routes are read from.
     pub relays: Vec<String>,
     pub hide_balance: bool,
@@ -140,12 +138,9 @@ pub struct Settings {
 impl Settings {
     /// Defaults for this build's network.
     pub fn new() -> Self {
-        let network = Network::CURRENT;
         Self {
             currency: Currency::Usd,
             unit: Unit::Sats,
-            ark_server: network.default_ark_server().to_string(),
-            esplora: network.default_esplora().to_string(),
             relays: crate::cassis::DEFAULT_RELAYS
                 .iter()
                 .map(|r| (*r).to_string())
