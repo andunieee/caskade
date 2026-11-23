@@ -131,7 +131,6 @@ pub struct Settings {
     pub unit: Unit,
     /// The nostr relays Cassis routes are read from.
     pub relays: Vec<String>,
-    pub hide_balance: bool,
     pub dark_mode: bool,
 }
 
@@ -145,7 +144,6 @@ impl Settings {
                 .iter()
                 .map(|r| (*r).to_string())
                 .collect(),
-            hide_balance: false,
             dark_mode: true,
         }
     }

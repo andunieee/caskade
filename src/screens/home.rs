@@ -258,12 +258,9 @@ struct BalanceCard;
 
 impl Component for BalanceCard {
     fn render(&self) -> impl IntoElement {
-        let mut settings = use_settings();
+        let settings = use_settings();
         let fiat = use_fiat();
-        let (unit, hidden) = {
-            let s = settings.read();
-            (s.unit, s.hide_balance)
-        };
+        let unit = settings.read().unit;
 
         let wallet = use_wallet();
         let snapshot = wallet.snapshot();
@@ -307,14 +304,8 @@ impl Component for BalanceCard {
             }
         }
 
-        let (main, fiat_text) = if hidden {
-            ("••••••".to_string(), "Tap to reveal".to_string())
-        } else {
-            (format_amount(balance_sat, unit), fiat.approx(balance_sat))
-        };
-        if hidden {
-            extras.clear();
-        }
+        let main = format_amount(balance_sat, unit);
+        let fiat_text = fiat.approx(balance_sat);
 
         rect()
             .width(Size::fill())
@@ -328,11 +319,6 @@ impl Component for BalanceCard {
                     .stop(((101, 52, 214), 100.)),
             )
             .color(Color::WHITE)
-            .cursor(CursorIcon::Pointer)
-            .on_press(move |_| {
-                let mut s = settings.write();
-                s.hide_balance = !s.hide_balance;
-            })
             .child(
                 rect()
                     .horizontal()
@@ -345,16 +331,7 @@ impl Component for BalanceCard {
                             .font_size(14.)
                             .color(Color::from_af32rgb(0.85, 255, 255, 255))
                             .text("Ark balance"),
-                    )
-                    .child(icon(
-                        if hidden {
-                            lucide::eye_off()
-                        } else {
-                            lucide::eye()
-                        },
-                        18.,
-                        Color::WHITE,
-                    )),
+                    ),
             )
             .child(
                 label()
@@ -440,10 +417,7 @@ impl Component for TransactionRow {
     fn render(&self) -> impl IntoElement {
         let settings = use_settings();
         let fiat = use_fiat();
-        let (unit, hidden) = {
-            let s = settings.read();
-            (s.unit, s.hide_balance)
-        };
+        let unit = settings.read().unit;
         let colors = palette();
         let tx = &self.tx;
         let txid = tx.txid.clone();
@@ -509,14 +483,8 @@ impl Component for TransactionRow {
         } else {
             colors.text_primary
         };
-        let (amount, fiat) = if hidden {
-            ("•••".to_string(), String::new())
-        } else {
-            (
-                format_signed_amount(tx.amount_sat, unit),
-                fiat.text(tx.amount_sat.abs()),
-            )
-        };
+        let amount = format_signed_amount(tx.amount_sat, unit);
+        let fiat = fiat.text(tx.amount_sat.abs());
         let when = tx.time.map_or("Unconfirmed".to_string(), format_time);
         let subtitle = format!("{when} · {network}");
 

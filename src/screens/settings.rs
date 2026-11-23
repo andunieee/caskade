@@ -98,16 +98,6 @@ impl Component for SettingsScreen {
                                             theme.set(wallet_theme(dark));
                                         }))
                                         .cursor(CursorIcon::Pointer),
-                                    ))
-                                    .child(divider())
-                                    .child(setting_row(
-                                        "Hide balance",
-                                        "Tap the balance card to toggle",
-                                        Switch::new(WritableSetter::new(
-                                            s.hide_balance,
-                                            move |hide| settings.write().hide_balance = hide,
-                                        ))
-                                        .cursor(CursorIcon::Pointer),
                                     )),
                             ))
                             .child(section("Cassis", CassisSettings))

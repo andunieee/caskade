@@ -192,18 +192,16 @@ pub fn load_settings() -> Settings {
             settings.relays = relays;
         }
     }
-    settings.hide_balance = get("hide_balance") == Some("true");
     settings.dark_mode = get("dark_mode") != Some("false");
     settings
 }
 
 pub fn save_settings(settings: &Settings) {
     let text = format!(
-        "currency={}\nunit={}\nrelays={}\nhide_balance={}\ndark_mode={}\n",
+        "currency={}\nunit={}\nrelays={}\ndark_mode={}\n",
         settings.currency,
         unit_id(settings.unit),
         settings.relays.join(","),
-        settings.hide_balance,
         settings.dark_mode,
     );
     if read("settings").as_deref() == Some(text.as_str()) {
