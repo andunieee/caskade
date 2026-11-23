@@ -3,13 +3,17 @@ use freya::{icons::lucide, prelude::*, router::*};
 use crate::{
     screens::*,
     state::Settings,
-    ui::{ACCENT, icon, palette},
+    ui::{ACCENT, icon, icon_badge, palette},
     wallet::{Status, use_wallet_provider},
 };
 
 /// Extra breathing room under the nav tabs. On Android the system bar insets are
 /// applied as padding on the root element, so no extra space is needed.
 const BOTTOM_INSET: f32 = if cfg!(target_os = "android") { 0. } else { 6. };
+
+/// Window width at which the bottom navigation switches to a sidebar.
+const SIDEBAR_BREAKPOINT: f32 = 768.;
+const SIDEBAR_WIDTH: f32 = 220.;
 
 pub fn wallet_theme(dark: bool) -> Theme {
     let mut theme = if dark { dark_theme() } else { light_theme() };
@@ -95,42 +99,108 @@ impl Component for Shell {
     fn render(&self) -> impl IntoElement {
         let colors = palette();
         let insets = crate::insets::use_insets();
+        let width = Platform::get().current_window().root_size.read().width;
+        let wide = width >= SIDEBAR_BREAKPOINT;
 
-        rect()
+        let content = rect()
+            .width(Size::flex(1.))
+            .height(Size::fill())
+            .child(Outlet::<Route>::new());
+
+        let shell = rect()
             .native_router()
             .expanded()
             .content(Content::flex())
             .theme_background()
             .theme_color()
-            .padding((insets.top, insets.right, insets.bottom, insets.left))
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .height(Size::flex(1.))
-                    .child(Outlet::<Route>::new()),
-            )
-            .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .content(Content::flex())
-                    .padding((8., 8., BOTTOM_INSET, 8.))
-                    .background(colors.surface_tertiary)
-                    .border(
-                        Border::new()
-                            .fill(colors.border)
-                            .width(BorderWidth {
-                                top: 1.,
-                                ..Default::default()
-                            })
-                            .alignment(BorderAlignment::Inner),
-                    )
-                    .child(NavTab::new(Route::Home, "Wallet", lucide::wallet))
-                    .child(NavTab::new(Route::Receive, "Receive", lucide::qr_code))
-                    .child(NavTab::new(Route::Internals, "Internals", lucide::cpu))
-                    .child(NavTab::new(Route::Settings, "Settings", lucide::settings)),
-            )
+            .padding((insets.top, insets.right, insets.bottom, insets.left));
+
+        if wide {
+            shell.horizontal().child(sidebar(colors)).child(content)
+        } else {
+            shell
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .height(Size::flex(1.))
+                        .content(Content::flex())
+                        .child(content),
+                )
+                .child(bottom_nav(colors))
+        }
     }
+}
+
+/// Navigation rail shown on wide windows.
+fn sidebar(colors: ColorsSheet) -> Rect {
+    rect()
+        .width(Size::px(SIDEBAR_WIDTH))
+        .height(Size::fill())
+        .content(Content::flex())
+        .padding((16., 12.))
+        .spacing(4.)
+        .background(colors.surface_tertiary)
+        .border(
+            Border::new()
+                .fill(colors.border)
+                .width(BorderWidth {
+                    right: 1.,
+                    ..Default::default()
+                })
+                .alignment(BorderAlignment::Inner),
+        )
+        .child(
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .padding((4., 8., 16., 8.))
+                .spacing(10.)
+                .cross_align(Alignment::center())
+                .child(icon_badge(lucide::layers(), 34., Color::WHITE, ACCENT))
+                .child(
+                    label()
+                        .font_size(18.)
+                        .font_weight(FontWeight::BOLD)
+                        .text("Caskade"),
+                ),
+        )
+        .child(NavTab::sidebar(Route::Home, "Wallet", lucide::wallet))
+        .child(NavTab::sidebar(Route::Receive, "Receive", lucide::qr_code))
+        .child(NavTab::sidebar(Route::Internals, "Internals", lucide::cpu))
+        .child(NavTab::sidebar(
+            Route::Settings,
+            "Settings",
+            lucide::settings,
+        ))
+}
+
+/// Tab bar shown on narrow windows, and on Android.
+fn bottom_nav(colors: ColorsSheet) -> Rect {
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::flex())
+        .padding((8., 8., BOTTOM_INSET, 8.))
+        .background(colors.surface_tertiary)
+        .border(
+            Border::new()
+                .fill(colors.border)
+                .width(BorderWidth {
+                    top: 1.,
+                    ..Default::default()
+                })
+                .alignment(BorderAlignment::Inner),
+        )
+        .child(NavTab::new(Route::Home, "Wallet", lucide::wallet))
+        .child(NavTab::new(Route::Receive, "Receive", lucide::qr_code))
+        .child(NavTab::new(Route::Internals, "Internals", lucide::cpu))
+        .child(NavTab::new(Route::Settings, "Settings", lucide::settings))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum NavStyle {
+    Bottom,
+    Sidebar,
 }
 
 #[derive(PartialEq)]
@@ -138,6 +208,7 @@ struct NavTab {
     route: Route,
     label: &'static str,
     icon: Bytes,
+    style: NavStyle,
 }
 
 impl NavTab {
@@ -146,6 +217,16 @@ impl NavTab {
             route,
             label,
             icon: icon(),
+            style: NavStyle::Bottom,
+        }
+    }
+
+    fn sidebar(route: Route, label: &'static str, icon: fn() -> Bytes) -> Self {
+        Self {
+            route,
+            label,
+            icon: icon(),
+            style: NavStyle::Sidebar,
         }
     }
 }
@@ -154,6 +235,7 @@ impl Component for NavTab {
     fn render(&self) -> impl IntoElement {
         let current = use_route::<Route>();
         let colors = palette();
+        let sidebar = self.style == NavStyle::Sidebar;
 
         let active = match (&self.route, &current) {
             (
@@ -169,18 +251,37 @@ impl Component for NavTab {
         };
         let route = self.route.clone();
 
-        rect()
-            .width(Size::flex(1.))
-            .center()
-            .spacing(4.)
-            .padding((6., 0.))
+        let tab = rect()
             .corner_radius(12.)
+            .background(if active && sidebar {
+                colors.surface_primary
+            } else {
+                Color::TRANSPARENT
+            })
             .on_press(move |_| {
                 if RouterContext::get().current::<Route>() != route {
                     let _ = RouterContext::get().replace(route.clone());
                 }
             })
             .child(icon(self.icon.clone(), 22., color))
-            .child(label().font_size(12.).color(color).text(self.label))
+            .child(
+                label()
+                    .font_size(if sidebar { 14. } else { 12. })
+                    .color(color)
+                    .text(self.label),
+            );
+
+        if sidebar {
+            tab.horizontal()
+                .width(Size::fill())
+                .padding((10., 12.))
+                .spacing(12.)
+                .cross_align(Alignment::center())
+        } else {
+            tab.width(Size::flex(1.))
+                .center()
+                .spacing(4.)
+                .padding((6., 0.))
+        }
     }
 }

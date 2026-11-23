@@ -110,7 +110,7 @@ Back up the recovery phrase from Settings. The phrase is stored as plain text wi
 src/
   main.rs          desktop entry point
   lib.rs           android_main + crate root
-  app.rs           theme, routes, shell with bottom navigation
+  app.rs           theme, routes, shell with a sidebar or bottom navigation
   ark.rs           the Ark wallet on ark-client, on its own tokio runtime
   wallet.rs        wallet state shared with the UI, operations, automatic renewal
   cassis/          Cassis on the wallet's own coins
