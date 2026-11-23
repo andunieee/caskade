@@ -163,6 +163,7 @@ impl Component for TransactionScreen {
                             .child(copyable_row("Explorer", &url))
                             .child(
                                 Button::new()
+                                    .cursor(CursorIcon::Pointer)
                                     .expanded()
                                     .width(Size::fill())
                                     .on_press(move |_| Platform::get().open_url(link.clone()))

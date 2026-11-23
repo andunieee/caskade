@@ -50,6 +50,7 @@ pub fn page_header(title: impl Into<String>, back: bool) -> Rect {
                     .padding(6.)
                     .corner_radius(99.)
                     .background(colors.surface_secondary)
+                    .cursor(CursorIcon::Pointer)
                     .on_press(|_| RouterContext::get().go_back())
                     .child(icon(lucide::chevron_left(), 22., colors.text_primary)),
             )
@@ -203,6 +204,7 @@ pub fn keypad_button(key: PadKey, mut on_press: impl FnMut(PadKey) + 'static) ->
         .center()
         .corner_radius(14.)
         .background(colors.surface_secondary)
+        .cursor(CursorIcon::Pointer)
         .on_press(move |_| on_press(key))
         .child(match key {
             PadKey::Digit(d) => label()
@@ -288,6 +290,7 @@ impl Component for CopyButton {
             .padding(8.)
             .corner_radius(99.)
             .background(colors.surface_primary)
+            .cursor(CursorIcon::Pointer)
             .on_press(move |_| {
                 copy(&text);
                 copied.set(true);
@@ -348,6 +351,7 @@ pub fn text_button(
     rect()
         .padding((8., 12.))
         .corner_radius(10.)
+        .cursor(CursorIcon::Pointer)
         .on_press(move |_| on_press())
         .child(
             label()

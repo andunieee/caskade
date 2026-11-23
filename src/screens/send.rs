@@ -112,6 +112,7 @@ impl Component for SendScreen {
                         .padding((10., 0.))
                         .spacing(12.)
                         .cross_align(Alignment::center())
+                        .cursor(CursorIcon::Pointer)
                         .on_press(move |_| {
                             pending_order.set(Some(FlowRequest {
                                 uri: uri.clone(),
@@ -168,6 +169,7 @@ impl Component for SendScreen {
                     ))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .filled()
@@ -217,6 +219,7 @@ impl Component for SendScreen {
                     )
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .outline()
@@ -258,6 +261,7 @@ impl Component for Scanner {
                     .stop(((8, 8, 10), 100.)),
             )
             .center()
+            .cursor(CursorIcon::Pointer)
             .on_press(|_| {
                 #[cfg(target_os = "android")]
                 crate::scanner::start();

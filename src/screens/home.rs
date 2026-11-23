@@ -106,6 +106,7 @@ impl Component for TopBar {
                     .horizontal()
                     .spacing(6.)
                     .cross_align(Alignment::center())
+                    .cursor(CursorIcon::Pointer)
                     .on_press(move |_| {
                         if wallet.model.read().status == Status::Ready {
                             spawn(wallet.refresh());
@@ -247,7 +248,9 @@ fn tappable_banner(
     color: Color,
     mut on_press: impl FnMut() + 'static,
 ) -> Rect {
-    banner(text, color).on_press(move |_| on_press())
+    banner(text, color)
+        .cursor(CursorIcon::Pointer)
+        .on_press(move |_| on_press())
 }
 
 #[derive(PartialEq)]
@@ -325,6 +328,7 @@ impl Component for BalanceCard {
                     .stop(((101, 52, 214), 100.)),
             )
             .color(Color::WHITE)
+            .cursor(CursorIcon::Pointer)
             .on_press(move |_| {
                 let mut s = settings.write();
                 s.hide_balance = !s.hide_balance;
@@ -403,6 +407,7 @@ fn action_button(text: &'static str, bytes: Bytes, route: Route) -> Rect {
         .padding(16.)
         .corner_radius(16.)
         .background(colors.surface_secondary)
+        .cursor(CursorIcon::Pointer)
         .on_press(move |_| {
             let _ = RouterContext::get().push(route.clone());
         })
@@ -506,6 +511,7 @@ impl Component for TransactionRow {
             .spacing(12.)
             .padding((10., 4.))
             .corner_radius(12.)
+            .cursor(CursorIcon::Pointer)
             .on_press(move |_| {
                 let _ = RouterContext::get().push(Route::Transaction { txid: txid.clone() });
             })

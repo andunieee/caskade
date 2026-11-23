@@ -91,6 +91,7 @@ fn choose(mut step: State<Step>) -> Rect {
         }))
         .child(
             Button::new()
+                .cursor(CursorIcon::Pointer)
                 .expanded()
                 .width(Size::fill())
                 .filled()
@@ -99,6 +100,7 @@ fn choose(mut step: State<Step>) -> Rect {
         )
         .child(
             Button::new()
+                .cursor(CursorIcon::Pointer)
                 .expanded()
                 .width(Size::fill())
                 .on_press(move |_| step.set(Step::Restore))
@@ -119,6 +121,7 @@ fn back_header(title: &'static str, on_back: EventHandler<()>) -> Rect {
                 .padding(6.)
                 .corner_radius(99.)
                 .background(colors.surface_secondary)
+                .cursor(CursorIcon::Pointer)
                 .on_press(move |_| on_back.call(()))
                 .child(icon(lucide::chevron_left(), 22., colors.text_primary)),
         )
@@ -201,6 +204,7 @@ impl Component for ShowPhrase {
                     .maybe_child(error.read().clone().map(|e| banner(e, NEGATIVE)))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .filled()
@@ -209,6 +213,7 @@ impl Component for ShowPhrase {
                     )
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .on_press(move |_| {
@@ -312,6 +317,7 @@ impl Component for VerifyPhrase {
                     .maybe_child(error.read().clone().map(|e| banner(e, NEGATIVE)))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .filled()
@@ -372,6 +378,7 @@ impl Component for RestorePhrase {
                     .maybe_child(error.read().clone().map(|e| banner(e, NEGATIVE)))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .filled()

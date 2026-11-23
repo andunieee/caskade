@@ -253,6 +253,7 @@ impl Component for PayScreen {
                         )
                         .child(
                             Chip::new()
+                                .cursor(CursorIcon::Pointer)
                                 .on_press(move |_| {
                                     if let Some(max) = max {
                                         input.set(amount_input(max, unit));
@@ -280,6 +281,7 @@ impl Component for PayScreen {
                         .child(
                             rect().width(Size::fill()).padding((8., 0., 0., 0.)).child(
                                 Button::new()
+                                    .cursor(CursorIcon::Pointer)
                                     .expanded()
                                     .width(Size::fill())
                                     .filled()
@@ -415,6 +417,7 @@ impl Component for PayScreen {
                     }))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .filled()
@@ -509,6 +512,7 @@ fn sent(
                 .padding((16., 0., 0., 0.))
                 .child(
                     Button::new()
+                        .cursor(CursorIcon::Pointer)
                         .expanded()
                         .width(Size::fill())
                         .filled()

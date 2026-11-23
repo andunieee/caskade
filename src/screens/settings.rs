@@ -54,6 +54,7 @@ impl Component for SettingsScreen {
                                         "Fiat currency",
                                         "Used for conversions",
                                         Select::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .selected_item(s.currency.to_string())
                                             .children(Currency::ALL.map(|currency| {
                                                 MenuItem::new()
@@ -71,6 +72,7 @@ impl Component for SettingsScreen {
                                         SegmentedButton::new()
                                             .child(
                                                 ButtonSegment::new()
+                                                    .cursor(CursorIcon::Pointer)
                                                     .selected(s.unit == Unit::Sats)
                                                     .on_press(move |_| {
                                                         settings.write().unit = Unit::Sats
@@ -79,6 +81,7 @@ impl Component for SettingsScreen {
                                             )
                                             .child(
                                                 ButtonSegment::new()
+                                                    .cursor(CursorIcon::Pointer)
                                                     .selected(s.unit == Unit::Btc)
                                                     .on_press(move |_| {
                                                         settings.write().unit = Unit::Btc
@@ -93,7 +96,8 @@ impl Component for SettingsScreen {
                                         Switch::new(WritableSetter::new(s.dark_mode, move |dark| {
                                             settings.write().dark_mode = dark;
                                             theme.set(wallet_theme(dark));
-                                        })),
+                                        }))
+                                        .cursor(CursorIcon::Pointer),
                                     ))
                                     .child(divider())
                                     .child(setting_row(
@@ -102,7 +106,8 @@ impl Component for SettingsScreen {
                                         Switch::new(WritableSetter::new(
                                             s.hide_balance,
                                             move |hide| settings.write().hide_balance = hide,
-                                        )),
+                                        ))
+                                        .cursor(CursorIcon::Pointer),
                                     )),
                             ))
                             .child(section("Connection", ConnectionSettings))
@@ -164,12 +169,14 @@ impl Component for SettingsScreen {
                                 PopupButtons::new()
                                     .child(
                                         Button::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .expanded()
                                             .on_press(move |_| dialog.set(None))
                                             .child("Cancel"),
                                     )
                                     .child(
                                         Button::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .expanded()
                                             .filled()
                                             .on_press(move |_| dialog.set(Some(Dialog::Seed)))
@@ -183,12 +190,14 @@ impl Component for SettingsScreen {
                                 PopupButtons::new()
                                     .child(
                                         Button::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .expanded()
                                             .on_press(move |_| dialog.set(None))
                                             .child("Close"),
                                     )
                                     .child(
                                         Button::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .expanded()
                                             .filled()
                                             .on_press(move |_| dialog.set(Some(Dialog::Verify)))
@@ -288,6 +297,7 @@ impl Component for ConnectionSettings {
                     .padding((4., 0., 12., 0.))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::flex(1.))
                             .filled()
@@ -297,6 +307,7 @@ impl Component for ConnectionSettings {
                     )
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::flex(1.))
                             .enabled(!defaults || changed)
@@ -437,6 +448,7 @@ impl Component for CassisSettings {
                     .padding((4., 0., 12., 0.))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .filled()
@@ -529,12 +541,14 @@ impl Component for WipeDialog {
                 PopupButtons::new()
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .on_press(move |_| cancel.call(()))
                             .child("Cancel"),
                     )
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .filled()
                             .enabled(confirmed)
@@ -614,6 +628,7 @@ fn action_row(
         .cross_align(Alignment::center())
         .spacing(12.)
         .padding((14., 0.))
+        .cursor(CursorIcon::Pointer)
         .on_press(move |_| on_press())
         .child(icon(bytes, 20., color))
         .child(label().color(color).text(title))

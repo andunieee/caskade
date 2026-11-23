@@ -83,18 +83,21 @@ impl Component for ReceiveScreen {
                         SegmentedButton::new()
                             .child(
                                 ButtonSegment::new()
+                                    .cursor(CursorIcon::Pointer)
                                     .selected(kind() == Kind::Unified)
                                     .on_press(move |_| kind.set(Kind::Unified))
                                     .child("Any wallet"),
                             )
                             .child(
                                 ButtonSegment::new()
+                                    .cursor(CursorIcon::Pointer)
                                     .selected(kind() == Kind::Ark)
                                     .on_press(move |_| kind.set(Kind::Ark))
                                     .child("Ark"),
                             )
                             .child(
                                 ButtonSegment::new()
+                                    .cursor(CursorIcon::Pointer)
                                     .selected(kind() == Kind::Deposit)
                                     .on_press(move |_| kind.set(Kind::Deposit))
                                     .child("Onchain"),
@@ -192,6 +195,7 @@ impl Component for AddressView {
                     .padding((12., 14.))
                     .corner_radius(14.)
                     .background(colors.surface_secondary)
+                    .cursor(CursorIcon::Pointer)
                     .on_press(move |_| {
                         copy(&address);
                         copied.set(true);

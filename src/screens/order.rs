@@ -194,6 +194,7 @@ fn overlay(content: impl Into<Element>) -> Rect {
 
 fn wide_button(text: impl Into<String>) -> Button {
     Button::new()
+        .cursor(CursorIcon::Pointer)
         .expanded()
         .width(Size::fill())
         .child(text.into())

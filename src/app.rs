@@ -258,6 +258,7 @@ impl Component for NavTab {
             } else {
                 Color::TRANSPARENT
             })
+            .cursor(CursorIcon::Pointer)
             .on_press(move |_| {
                 if RouterContext::get().current::<Route>() != route {
                     let _ = RouterContext::get().replace(route.clone());

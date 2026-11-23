@@ -168,15 +168,19 @@ impl Component for InternalsScreen {
                                     .key(&vtxo.outpoint)
                                     .width(Size::fill())
                                     .child(divider())
-                                    .child(vtxo_row(vtxo, unit, chosen).on_press(move |_| {
-                                        let mut list = selected.write();
-                                        match list.iter().position(|o| *o == outpoint) {
-                                            Some(i) => {
-                                                list.remove(i);
-                                            }
-                                            None => list.push(outpoint.clone()),
-                                        }
-                                    }))
+                                    .child(
+                                        vtxo_row(vtxo, unit, chosen)
+                                            .cursor(CursorIcon::Pointer)
+                                            .on_press(move |_| {
+                                                let mut list = selected.write();
+                                                match list.iter().position(|o| *o == outpoint) {
+                                                    Some(i) => {
+                                                        list.remove(i);
+                                                    }
+                                                    None => list.push(outpoint.clone()),
+                                                }
+                                            }),
+                                    )
                             }))
                             .child(
                                 rect()
@@ -187,6 +191,7 @@ impl Component for InternalsScreen {
                                     .maybe_child((!fee_text.is_empty()).then(|| hint(fee_text)))
                                     .child(
                                         Button::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .expanded()
                                             .width(Size::fill())
                                             .filled()
@@ -209,6 +214,7 @@ impl Component for InternalsScreen {
                                     )
                                     .child(
                                         Button::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .expanded()
                                             .width(Size::fill())
                                             .enabled(!busy && !vtxos.is_empty())
@@ -242,6 +248,7 @@ impl Component for InternalsScreen {
                                     .child(hint("Confirmed deposits join the next batch automatically. Deposits that miss their window can only be claimed back onchain, below."))
                                     .child(
                                         Button::new()
+                                            .cursor(CursorIcon::Pointer)
                                             .expanded()
                                             .width(Size::fill())
                                             .filled()
@@ -311,7 +318,9 @@ impl Component for OperationBanner {
                 OpState::Done(None) => ("Nothing to do. Tap to dismiss.".to_string(), POSITIVE),
                 OpState::Failed(error) => (format!("Failed: {error} Tap to dismiss."), NEGATIVE),
             };
-            banner(text, color).on_press(move |_| wallet.dismiss_operation(id))
+            banner(text, color)
+                .cursor(CursorIcon::Pointer)
+                .on_press(move |_| wallet.dismiss_operation(id))
         }))
     }
 }
@@ -341,6 +350,7 @@ impl Component for OnchainWallet {
                     .child(hint("A plain onchain wallet from the same recovery phrase. It pays the fees of a unilateral exit and receives the change of onchain claims."))
                     .child(
                         Button::new()
+                            .cursor(CursorIcon::Pointer)
                             .expanded()
                             .width(Size::fill())
                             .enabled(!busy && snapshot.onchain_sat > 0)
@@ -450,6 +460,7 @@ impl Component for UnilateralExit {
             .children(exits.iter().map(|exit| exit_row(exit, unit)))
             .child(
                 Button::new()
+                    .cursor(CursorIcon::Pointer)
                     .expanded()
                     .width(Size::fill())
                     .enabled(!matches!(&*plan.read(), Load::Loading))
@@ -458,6 +469,7 @@ impl Component for UnilateralExit {
             )
             .maybe_child((can_continue && !started && !confirming()).then(|| {
                 Button::new()
+                    .cursor(CursorIcon::Pointer)
                     .expanded()
                     .width(Size::fill())
                     .enabled(!busy)
@@ -480,6 +492,7 @@ impl Component for UnilateralExit {
                             .spacing(8.)
                             .child(
                                 Button::new()
+                                    .cursor(CursorIcon::Pointer)
                                     .expanded()
                                     .width(Size::flex(1.))
                                     .on_press(move |_| confirming.set(false))
@@ -487,6 +500,7 @@ impl Component for UnilateralExit {
                             )
                             .child(
                                 Button::new()
+                                    .cursor(CursorIcon::Pointer)
                                     .expanded()
                                     .width(Size::flex(1.))
                                     .filled()
@@ -501,6 +515,7 @@ impl Component for UnilateralExit {
             }))
             .maybe_child((can_continue && started).then(|| {
                 Button::new()
+                    .cursor(CursorIcon::Pointer)
                     .expanded()
                     .width(Size::fill())
                     .filled()
@@ -669,6 +684,7 @@ impl Component for Claim {
             .maybe_child(error.read().clone().map(|e| banner(e, NEGATIVE)))
             .child(
                 Button::new()
+                    .cursor(CursorIcon::Pointer)
                     .expanded()
                     .width(Size::fill())
                     .on_press(move |_| check())
@@ -676,6 +692,7 @@ impl Component for Claim {
             )
             .child(
                 Button::new()
+                    .cursor(CursorIcon::Pointer)
                     .expanded()
                     .width(Size::fill())
                     .filled()
