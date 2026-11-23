@@ -1,1 +1,4 @@
 target/
+/dist
+/android/keystore.properties
+*.jks

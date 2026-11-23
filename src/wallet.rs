@@ -12,7 +12,7 @@ use crate::{
     ark::{Backend, BoardingStatus, ConnectionConfig, Snapshot, VtxoStatus},
     cassis::Cassis,
     price::Prices,
-    state::Settings,
+    state::{Network, Settings},
     storage,
 };
 
@@ -404,7 +404,7 @@ pub fn use_wallet_provider(settings: State<Settings>) -> Wallet {
         let config = {
             let s = settings.read();
             ConnectionConfig {
-                network: s.network,
+                network: Network::CURRENT,
                 ark_server: s.ark_server.clone(),
                 esplora: s.esplora.clone(),
             }

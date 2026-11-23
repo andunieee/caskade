@@ -1,0 +1,17 @@
+# Zapstore listing for the Android app. The zapstore job in .github/workflows/release.yml publishes
+# the mainnet .apk of each v* GitHub release. Mutinynet builds stay on GitHub.
+repository: https://github.com/andunieee/caskade
+release_filter: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+match: '^caskade-android-mainnet-.*\.apk$'
+name: Caskade
+summary: Bitcoin wallet for Ark and Cassis
+description: |
+  Caskade is an Arkade wallet for desktop and Android. Send and receive offchain, deposit and withdraw onchain, renew coins before they expire, and exit unilaterally. It also pays and gets paid with Cassis through the Cassis Order Protocol, all from one recovery phrase that never leaves the device.
+license: MIT OR Apache-2.0
+website: https://github.com/andunieee/caskade
+icon: packaging/icons/512.png
+tags:
+  - bitcoin
+  - ark
+  - cassis
+  - wallet

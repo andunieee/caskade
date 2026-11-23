@@ -25,9 +25,15 @@ pub(crate) fn data_dir() -> PathBuf {
 
 #[cfg(not(target_os = "android"))]
 fn default_data_dir() -> PathBuf {
-    dirs::data_dir()
+    let base = dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("caskade")
+        .join("caskade");
+    // Each network gets its own keys, servers and Cassis records. Mutinynet keeps the original
+    // directory so existing installs find their wallet after upgrading.
+    match Network::CURRENT {
+        Network::Mutinynet => base,
+        other => base.with_file_name(format!("caskade-{}", other.id())),
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -163,14 +169,7 @@ pub fn load_settings() -> Settings {
         .collect();
     let get = |key: &str| values.get(key).copied().filter(|v| !v.is_empty());
 
-    // Older versions only stored the network, in its own file.
-    let network = get("network")
-        .map(str::to_string)
-        .or_else(|| read("network").map(|n| n.trim().to_string()))
-        .and_then(|id| Network::ALL.into_iter().find(|n| n.id() == id))
-        .unwrap_or_default();
-
-    let mut settings = Settings::for_network(network);
+    let mut settings = Settings::new();
     if let Some(currency) =
         get("currency").and_then(|c| Currency::ALL.into_iter().find(|x| x.to_string() == c))
     {
@@ -183,11 +182,16 @@ pub fn load_settings() -> Settings {
     }) {
         settings.unit = unit;
     }
-    if let Some(server) = get("ark_server") {
-        settings.ark_server = server.to_string();
-    }
-    if let Some(esplora) = get("esplora") {
-        settings.esplora = esplora.to_string();
+    // The network is compiled in, not a setting. Ignore server URLs saved by a build for another
+    // network, so an old settings file can never point this build at the wrong chain.
+    let same_network = get("network").is_none_or(|id| id == Network::CURRENT.id());
+    if same_network {
+        if let Some(server) = get("ark_server") {
+            settings.ark_server = server.to_string();
+        }
+        if let Some(esplora) = get("esplora") {
+            settings.esplora = esplora.to_string();
+        }
     }
     if let Some(relays) = get("relays") {
         let relays: Vec<String> = relays
@@ -206,7 +210,7 @@ pub fn load_settings() -> Settings {
 pub fn save_settings(settings: &Settings) {
     let text = format!(
         "network={}\ncurrency={}\nunit={}\nark_server={}\nesplora={}\nrelays={}\nhide_balance={}\ndark_mode={}\n",
-        settings.network.id(),
+        Network::CURRENT.id(),
         settings.currency,
         unit_id(settings.unit),
         settings.ark_server,

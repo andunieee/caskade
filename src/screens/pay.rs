@@ -4,6 +4,7 @@ use crate::{
     app::Route,
     ark::{DestinationKind, parse_ark_address, parse_onchain_address},
     format::*,
+    state::Network,
     ui::*,
     wallet::{OpKind, OpState, Wallet, use_wallet},
 };
@@ -47,10 +48,8 @@ impl Component for PayScreen {
         let settings = use_settings();
         let fiat = use_fiat();
         let wallet = use_wallet();
-        let (unit, network) = {
-            let s = settings.read();
-            (s.unit, s.network)
-        };
+        let unit = settings.read().unit;
+        let network = Network::CURRENT;
         let kind = DestinationKind::from_id(&self.kind).unwrap_or(DestinationKind::Ark);
         let onchain = kind == DestinationKind::Onchain;
         let requested = (self.amount > 0).then_some(self.amount);

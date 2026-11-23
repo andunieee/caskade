@@ -2,12 +2,7 @@ use bip39::Mnemonic;
 use freya::{icons::lucide, prelude::*};
 use rand::seq::index::sample;
 
-use crate::{
-    state::{Network, Settings},
-    storage,
-    ui::*,
-    wallet::use_wallet,
-};
+use crate::{state::Network, storage, ui::*, wallet::use_wallet};
 
 #[derive(Clone, PartialEq)]
 enum Step {
@@ -61,8 +56,7 @@ impl Component for OnboardingScreen {
 
 fn choose(mut step: State<Step>) -> Rect {
     let colors = palette();
-    let mut settings = use_settings();
-    let network = settings.read().network;
+    let network = Network::CURRENT;
 
     rect()
         .width(Size::fill())
@@ -84,36 +78,10 @@ fn choose(mut step: State<Step>) -> Rect {
                 .span("A bitcoin wallet for Ark: instant offchain payments that you can always take back onchain."),
         )
         .child(
-            rect()
-                .width(Size::fill())
-                .spacing(8.)
-                .padding((12., 0.))
-                .cross_align(Alignment::center())
-                .child(
-                    label()
-                        .font_size(13.)
-                        .color(colors.text_secondary)
-                        .text("Network"),
-                )
-                .child(
-                    SegmentedButton::new().children(Network::ALL.map(|n| {
-                        ButtonSegment::new()
-                            .selected(network == n)
-                            .on_press(move |_| {
-                                let current = settings.read().clone();
-                                if current.network != n {
-                                    settings.set(Settings {
-                                        currency: current.currency,
-                                        unit: current.unit,
-                                        hide_balance: current.hide_balance,
-                                        dark_mode: current.dark_mode,
-                                        ..Settings::for_network(n)
-                                    });
-                                }
-                            })
-                            .child(n.to_string())
-                    })),
-                ),
+            label()
+                .font_size(13.)
+                .color(colors.text_secondary)
+                .text(format!("Network: {network}")),
         )
         .maybe_child((network == Network::Mainnet).then(|| {
             banner(
@@ -365,7 +333,7 @@ impl Component for RestorePhrase {
         let colors = palette();
         let phrase = use_state(String::new);
         let mut error = use_state(|| None::<String>);
-        let network = use_settings().read().network;
+        let network = Network::CURRENT;
 
         let restore = move || match storage::parse_mnemonic(&phrase.read()) {
             Ok(mnemonic) => {

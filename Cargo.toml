@@ -2,7 +2,18 @@
 name = "caskade"
 version = "0.1.0"
 edition = "2024"
+description = "A bitcoin wallet for Ark and Cassis, for desktop and Android"
+license = "MIT OR Apache-2.0"
 publish = false
+
+# The network is fixed when the app is built, never chosen at runtime. Mutinynet is the default so
+# `cargo run` stays on test bitcoin; build mainnet with `--no-default-features --features mainnet`.
+[features]
+default = ["mutinynet"]
+mutinynet = []
+mainnet = []
+# Local regtest development.
+regtest = []
 
 [dependencies]
 freya = { version = "0.6.0-alpha.1", features = [

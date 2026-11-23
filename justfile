@@ -1,9 +1,21 @@
-# Run the desktop app.
+# Run the desktop app on Mutinynet (the default network).
 desktop:
     cargo run
 
+# Run the desktop app on mainnet.
+desktop-mainnet:
+    cargo run --no-default-features --features mainnet
+
+# Run the desktop app on regtest.
+desktop-regtest:
+    cargo run --no-default-features --features regtest
+
+# Build a release APK in android/app/build/outputs/apk/release (network: mainnet, mutinynet or regtest).
+apk network="mutinynet":
+    cd android && ./gradlew :app:assembleRelease -Pnetwork={{network}}
+
 # Build the Android app and install it on every connected adb device.
-android:
+android network="mutinynet":
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -13,7 +25,7 @@ android:
 
     rustup target add aarch64-linux-android x86_64-linux-android
 
-    ./android/gradlew -p android assembleDebug
+    ./android/gradlew -p android assembleDebug -Pnetwork={{network}} -PrustAbis=arm64-v8a,x86_64
 
     apk="android/app/build/outputs/apk/debug/app-debug.apk"
     if [[ ! -f "$apk" ]]; then

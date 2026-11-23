@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Windows installer (WiX 3): caskade.exe into %LOCALAPPDATA%\<package> for this user (no admin
+     rights), with a Start menu entry and an uninstaller. Built by packaging/windows/msi.ps1. Keep each
+     network's UpgradeCode: it is what makes a new version replace the old one. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="$(var.ProductName)" Language="1033" Version="$(var.Version)" Manufacturer="andunie"
+           UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+             Description="Bitcoin wallet for Ark and Cassis" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of $(var.ProductName) is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="caskade.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="caskade.ico" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="$(var.Package)" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <!-- Per-user components are kept by a registry value rather than by their file. -->
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="App" Guid="$(var.AppGuid)">
+        <File Id="CaskadeExe" Source="$(var.Exe)" Name="caskade.exe" />
+        <RemoveFolder Id="RemoveInstallDir" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\$(var.Package)" Name="app" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="$(var.MenuGuid)">
+        <Shortcut Id="StartMenuShortcut" Name="$(var.ProductName)" Description="Bitcoin wallet for Ark and Cassis"
+                  Target="[INSTALLDIR]caskade.exe" WorkingDirectory="INSTALLDIR" Icon="caskade.ico" />
+        <RegistryValue Root="HKCU" Key="Software\$(var.Package)" Name="shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+  </Product>
+</Wix>

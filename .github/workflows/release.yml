@@ -1,0 +1,310 @@
+name: Release
+
+# Builds every package when a "v" tag is pushed (or by hand, to just check they build):
+#   linux   : .deb, .rpm, .AppImage and a .tar.gz of the portable app (x86_64)
+#   windows : .msi installer and a portable .zip (x86_64)
+#   macos   : .dmg (Apple Silicon, unsigned)
+#   android : .apk (arm64; signed with the ANDROID_KEYSTORE_* secrets when set, with the debug key otherwise)
+# Both network variants are built: mainnet and mutinynet. The Android package ids differ, so both can
+# be installed side by side on one phone.
+# The Android build signs both build types with the release key, so a local debug APK can update a
+# release one. After the GitHub release, the mainnet .apk goes to Zapstore; it is skipped, with a
+# warning, until its secrets are set (see "Publishing" in the README).
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.cargo.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches Cargo.toml
+        id: cargo
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          [ -n "$version" ] || { echo "no version in Cargo.toml"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "tag ${GITHUB_REF_NAME} != Cargo.toml version ${version}"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: linux (${{ matrix.network }}, x86_64)
+    needs: version
+    runs-on: ubuntu-22.04 # the oldest glibc we can get, so the packages run on most distros
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [mainnet, mutinynet]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libclang-dev libssl-dev libwayland-dev libxkbcommon-dev pkg-config rpm fakeroot \
+            libfontconfig1-dev libfreetype-dev libgl-dev libegl-dev libgles-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Package
+        env:
+          NETWORK: ${{ matrix.network }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          packaging/linux/stage.sh "$NETWORK"
+          packaging/linux/deb.sh "$NETWORK"
+          packaging/linux/rpm.sh "$NETWORK"
+          packaging/linux/appimage.sh "$NETWORK"
+          if [ "$NETWORK" = mainnet ]; then package=caskade; else package=caskade-mutinynet; fi
+          mkdir -p out
+          mv "dist/${package}_${VERSION}_amd64.deb" "out/caskade-linux-x86_64-${NETWORK}-v${VERSION}.deb"
+          mv "dist/${package}-${VERSION}-1.x86_64.rpm" "out/caskade-linux-x86_64-${NETWORK}-v${VERSION}.rpm"
+          mv "dist/${package}-${VERSION}-x86_64.AppImage" "out/caskade-linux-x86_64-${NETWORK}-v${VERSION}.AppImage"
+          tar -czf "out/caskade-linux-x86_64-${NETWORK}-v${VERSION}.tar.gz" \
+            -C "dist/stage/${NETWORK}/portable" "$package"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.network }}
+          path: out/
+
+  windows:
+    name: windows (${{ matrix.network }}, x86_64)
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [mainnet, mutinynet]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # packaging/windows/caskade.wxs is a WiX 3 installer.
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) { choco install wixtoolset -y --no-progress }
+          "C:\Program Files (x86)\WiX Toolset v3.14\bin" | Out-File -Append -Encoding ascii $env:GITHUB_PATH
+
+      - name: Package
+        shell: pwsh
+        env:
+          NETWORK: ${{ matrix.network }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $network = $env:NETWORK
+          $version = $env:VERSION
+          if ($network -eq "mainnet") { $package = "caskade" } else { $package = "caskade-mutinynet" }
+          powershell -NoProfile -File packaging/windows/msi.ps1 -Network $network
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Move-Item "dist/$package-$version.msi" "out/caskade-windows-x64-$network-setup-v$version.msi"
+          Compress-Archive -Force -Path "dist/$package" -DestinationPath "out/caskade-windows-x64-$network-v$version.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.network }}
+          path: out/
+
+  macos:
+    name: macos (${{ matrix.network }}, arm64)
+    needs: version
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [mainnet, mutinynet]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Package
+        env:
+          NETWORK: ${{ matrix.network }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          packaging/macos/dmg.sh "$NETWORK"
+          mkdir -p out
+          mv "dist/caskade-${NETWORK}-${VERSION}.dmg" "out/caskade-macos-arm64-${NETWORK}-v${VERSION}.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.network }}
+          path: out/
+
+  android:
+    name: android (${{ matrix.network }})
+    needs: version
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [mainnet, mutinynet]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      # Gradle packages the APK; its buildRustLibrary task builds libcaskade.so with cargo-ndk.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "build-tools;36.0.0" "ndk;26.3.11579264"
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> "$GITHUB_ENV"
+
+      # The base64 of the release .jks is in ANDROID_KEYSTORE_BASE64, with ANDROID_KEYSTORE_PASSWORD,
+      # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD; without them the APK is signed with the debug key.
+      - name: Keystore
+        env:
+          B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          [ -n "$B64" ] || { echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, the .apk is signed with the debug key"; exit 0; }
+          printf '%s' "$B64" | tr -d ' \t\r\n' | base64 -d > "$RUNNER_TEMP/android-release.jks"
+          if ! keytool -list -keystore "$RUNNER_TEMP/android-release.jks" -storepass "$STORE_PASSWORD" ${KEY_ALIAS:+-alias "$KEY_ALIAS"} >/dev/null 2>&1; then
+            echo "::error::Cannot open the release keystore with ANDROID_KEYSTORE_PASSWORD. Check that ANDROID_KEYSTORE_BASE64 was base64-encoded from the .jks, that the password matches and that ANDROID_KEY_ALIAS names an entry in it."
+            exit 1
+          fi
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/android-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          NETWORK: ${{ matrix.network }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          (cd android && ./gradlew :app:assembleRelease -PrustAbis=arm64-v8a -Pnetwork="$NETWORK")
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/*.apk "dist/caskade-android-${NETWORK}-v${VERSION}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.network }}
+          path: dist/
+
+  release:
+    needs: [version, linux, windows, macos, android]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          FLAT=$(mktemp -d); NOTES=$(mktemp); cp -v -r dist/*/* "$FLAT"/
+          cat > "$NOTES" <<'NOTES'
+          Two network builds are attached: **mainnet** (real bitcoin) and **mutinynet** (Arkade's public signet). They use separate data directories (and separate Android app ids), so both can be installed side by side. See the [Install](https://github.com/andunieee/caskade#install) section of the README.
+
+          - **linux**: `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE), `.AppImage` (any distro, needs FUSE: or run it with `--appimage-extract-and-run`), or `.tar.gz` (unpack and run `bin/caskade`).
+          - **windows**: the `-setup-` `.msi` (per user, no admin rights), or extract the `.zip` and run `caskade.exe`. Unsigned: SmartScreen asks "Run anyway".
+          - **macos**: Apple Silicon `.dmg`, unsigned: first launch right-click > Open, or `xattr -dr com.apple.quarantine /Applications/Caskade.app`.
+          - **android**: the `.apk` (Android 7+, arm64), or the mainnet one from [Zapstore](https://zapstore.dev). Allow installing from unknown sources.
+          NOTES
+          gh release create "$TAG" --verify-tag --generate-notes --notes-file "$NOTES"
+          gh release upload "$TAG" "$FLAT"/* --clobber
+
+  # Publishes the mainnet .apk of the release to Zapstore (zapstore.yaml). Needs ZAPSTORE_OWNER_NSEC
+  # (or ZAPSTORE_SIGN_WITH): the nsec (or a bunker:// URL) of the Nostr key that owns the app.
+  # Zapstore ties the app to its signing certificate through a NIP-C1 proof, which
+  # packaging/zapstore makes from the release keystore, so the ANDROID_KEYSTORE_* secrets must be set
+  # too: a debug-signed .apk would bind the listing to the runner's throwaway key.
+  zapstore:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packaging/zapstore/go.mod
+          cache-dependency-path: packaging/zapstore/go.sum
+
+      # keytool converts the release .jks to the PKCS#12 the proof signer reads.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Publish
+        env:
+          SIGN_WITH: ${{ secrets.ZAPSTORE_OWNER_NSEC || secrets.ZAPSTORE_SIGN_WITH }}
+          GITHUB_TOKEN: ${{ github.token }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGN_WITH" ]; then
+            echo "::warning::ZAPSTORE_OWNER_NSEC (or ZAPSTORE_SIGN_WITH) is not set, skipping the Zapstore publish"
+            exit 0
+          fi
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, skipping the Zapstore publish"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > "$RUNNER_TEMP/android-release.jks"
+          # The proof signer in packaging/zapstore reads PKCS#12; convert the JKS release keystore to it.
+          keytool -importkeystore -noprompt \
+            -srckeystore "$RUNNER_TEMP/android-release.jks" -srcstorepass "$KEYSTORE_PASSWORD" \
+            -srcalias "${KEY_ALIAS:-hyperb}" -srckeypass "${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
+            -destkeystore "$RUNNER_TEMP/android-release.p12" -deststoretype PKCS12 \
+            -deststorepass "$KEYSTORE_PASSWORD" -destkeypass "$KEYSTORE_PASSWORD"
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/android-release.p12"
+          export ANDROID_KEYSTORE_PASSWORD="$KEYSTORE_PASSWORD"
+          (cd packaging/zapstore && go build -o "$RUNNER_TEMP/zapstore" .)
+          "$RUNNER_TEMP/zapstore"

@@ -6,7 +6,7 @@ use crate::{
         VtxoStatus, parse_onchain_address,
     },
     format::*,
-    state::Unit,
+    state::{Network, Unit},
     ui::*,
     wallet::{OpKind, OpState, Wallet, use_wallet},
 };
@@ -27,10 +27,11 @@ impl Component for InternalsScreen {
     fn render(&self) -> impl IntoElement {
         let settings = use_settings();
         let wallet = use_wallet();
-        let (unit, network, ark_server) = {
+        let (unit, ark_server) = {
             let s = settings.read();
-            (s.unit, s.network, s.ark_server.clone())
+            (s.unit, s.ark_server.clone())
         };
+        let network = Network::CURRENT;
         let mut selected = use_state(Vec::<String>::new);
         let mut batch_fee = use_state(|| Load::<u64>::Idle);
         let colors = palette();
@@ -592,10 +593,8 @@ impl Component for Claim {
     fn render(&self) -> impl IntoElement {
         let wallet = use_wallet();
         let settings = use_settings();
-        let (unit, network) = {
-            let s = settings.read();
-            (s.unit, s.network)
-        };
+        let unit = settings.read().unit;
+        let network = Network::CURRENT;
         let mut estimate = use_state(|| Load::<ClaimEstimate>::Idle);
         let mut error = use_state(|| None::<String>);
         let onchain_address = wallet

@@ -51,17 +51,36 @@ pub enum Unit {
     Btc,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[cfg(any(
+    all(feature = "mainnet", feature = "mutinynet"),
+    all(feature = "mainnet", feature = "regtest"),
+    all(feature = "mutinynet", feature = "regtest"),
+))]
+compile_error!(
+    "enable exactly one network feature (`mainnet`, `mutinynet` or `regtest`); \
+     build mainnet with `--no-default-features --features mainnet`"
+);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Network {
+    #[cfg_attr(not(feature = "mainnet"), allow(dead_code))]
     Mainnet,
     /// Arkade's public signet deployment.
-    #[default]
+    #[cfg_attr(any(feature = "mainnet", feature = "regtest"), allow(dead_code))]
     Mutinynet,
+    #[cfg_attr(not(feature = "regtest"), allow(dead_code))]
     Regtest,
 }
 
 impl Network {
-    pub const ALL: [Network; 3] = [Network::Mainnet, Network::Mutinynet, Network::Regtest];
+    /// The network this build is for, selected with the Cargo features in `Cargo.toml` rather
+    /// than by the user. Without a feature this is Mutinynet, matching the default.
+    #[cfg(feature = "mainnet")]
+    pub const CURRENT: Network = Network::Mainnet;
+    #[cfg(all(not(feature = "mainnet"), feature = "regtest"))]
+    pub const CURRENT: Network = Network::Regtest;
+    #[cfg(all(not(feature = "mainnet"), not(feature = "regtest")))]
+    pub const CURRENT: Network = Network::Mutinynet;
 
     pub fn id(self) -> &'static str {
         match self {
@@ -110,7 +129,6 @@ impl fmt::Display for Network {
 pub struct Settings {
     pub currency: Currency,
     pub unit: Unit,
-    pub network: Network,
     pub ark_server: String,
     pub esplora: String,
     /// The nostr relays Cassis routes are read from.
@@ -120,11 +138,12 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn for_network(network: Network) -> Self {
+    /// Defaults for this build's network.
+    pub fn new() -> Self {
+        let network = Network::CURRENT;
         Self {
             currency: Currency::Usd,
             unit: Unit::Sats,
-            network,
             ark_server: network.default_ark_server().to_string(),
             esplora: network.default_esplora().to_string(),
             relays: crate::cassis::DEFAULT_RELAYS

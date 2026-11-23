@@ -1671,11 +1671,11 @@ mod tests {
         assert_eq!(payment_uri("tb1q", "tark1", None), "bitcoin:TB1Q?ark=tark1");
     }
 
-    /// Connects to Mutinynet with a throwaway wallet.
+    /// Connects to the build's network with a throwaway wallet.
     #[test]
     #[ignore = "needs network"]
     fn connects_and_reads_snapshot() {
-        let network = Network::Mutinynet;
+        let network = Network::CURRENT;
         let snapshot = async_io::block_on(async {
             let backend = connect(
                 ConnectionConfig {

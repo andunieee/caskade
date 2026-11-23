@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <name>@NAME@</name>
+  <summary>Bitcoin wallet for Ark and Cassis</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer id="dev.caskade"><name>andunie</name></developer>
+  <description>
+    <p>Caskade is an Arkade wallet for desktop and Android that also pays with Cassis through the Cassis Order Protocol. Send and receive offchain, deposit and withdraw onchain, renew coins before they expire, exit unilaterally, and pay or get paid with Cassis from the same recovery phrase.</p>
+  </description>
+  <launchable type="desktop-id">@APP_ID@.desktop</launchable>
+  <url type="homepage">https://github.com/andunieee/caskade</url>
+  <url type="bugtracker">https://github.com/andunieee/caskade/issues</url>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="@VERSION@" />
+  </releases>
+</component>

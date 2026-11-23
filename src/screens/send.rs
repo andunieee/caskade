@@ -84,7 +84,7 @@ impl Component for SendScreen {
         let resolving = use_state(|| false);
         let mut pending_order = use_pending_order();
         let colors = palette();
-        let network = use_settings().read().network;
+        let network = Network::CURRENT;
         let has_manual = !manual.read().trim().is_empty();
         let opener = Opener {
             network,

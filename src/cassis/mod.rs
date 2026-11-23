@@ -56,6 +56,11 @@ pub fn network_id(server: &str) -> Result<NetworkId, String> {
         "arkade::mutinynet".to_string()
     } else {
         let host = url.split_once("://").map_or(url, |(_, host)| host);
+        if host.is_empty() || host.contains(['/', '?', '#']) {
+            return Err(format!(
+                "{url} is not at the root of its host, so it has no Cassis network"
+            ));
+        }
         format!("arkade::{host}")
     };
     let id = NetworkId::parse(&spec)?;

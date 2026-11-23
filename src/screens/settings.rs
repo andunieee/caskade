@@ -4,7 +4,7 @@ use crate::{
     app::wallet_theme,
     format::format_amount,
     screens::{VerifyPhrase, seed_grid},
-    state::{Currency, Network, Settings, Unit},
+    state::{Currency, Network, Unit},
     storage,
     ui::*,
     wallet::{Status, use_wallet},
@@ -222,8 +222,8 @@ impl Component for ConnectionSettings {
 
         let changed =
             ark_server.read().trim() != s.ark_server || esplora.read().trim() != s.esplora;
-        let defaults = s.ark_server == s.network.default_ark_server()
-            && s.esplora == s.network.default_esplora();
+        let defaults = s.ark_server == Network::CURRENT.default_ark_server()
+            && s.esplora == Network::CURRENT.default_esplora();
         let status = {
             let model = wallet.model.read();
             match &model.status {
@@ -235,7 +235,7 @@ impl Component for ConnectionSettings {
                     ),
                     NEGATIVE,
                 ),
-                Status::Ready => (format!("Connected to {}", s.network), POSITIVE),
+                Status::Ready => (format!("Connected to {}", Network::CURRENT), POSITIVE),
                 Status::Failed(e) => (format!("Could not connect: {e}"), NEGATIVE),
                 Status::NoWallet => ("No wallet".to_string(), colors.text_secondary),
             }
@@ -265,32 +265,8 @@ impl Component for ConnectionSettings {
             .width(Size::fill())
             .child(setting_row(
                 "Network",
-                "Switches to the wallet's keys on that network",
-                Select::new()
-                    .selected_item(s.network.to_string())
-                    .children(Network::ALL.map(|network| {
-                        MenuItem::new()
-                            .selected(s.network == network)
-                            .on_press(move |_| {
-                                let current = settings.read().clone();
-                                if current.network == network {
-                                    return;
-                                }
-                                let next = Settings {
-                                    currency: current.currency,
-                                    unit: current.unit,
-                                    hide_balance: current.hide_balance,
-                                    dark_mode: current.dark_mode,
-                                    relays: current.relays.clone(),
-                                    ..Settings::for_network(network)
-                                };
-                                ark_server.set(next.ark_server.clone());
-                                esplora.set(next.esplora.clone());
-                                error.set(None);
-                                settings.set(next);
-                            })
-                            .child(network.to_string())
-                    })),
+                "Fixed when this build was compiled",
+                label().text(Network::CURRENT.to_string()),
             ))
             .child(divider())
             .child(text_setting("Ark server", ark_server, move |_| save_ark()))
@@ -325,7 +301,7 @@ impl Component for ConnectionSettings {
                             .width(Size::flex(1.))
                             .enabled(!defaults || changed)
                             .on_press(move |_| {
-                                let network = settings.read().network;
+                                let network = Network::CURRENT;
                                 ark_server.set(network.default_ark_server().to_string());
                                 esplora.set(network.default_esplora().to_string());
                                 error.set(None);
