@@ -5,6 +5,7 @@ mod ark;
 mod cassis;
 mod format;
 mod frozen;
+mod icons;
 mod insets;
 mod price;
 #[cfg(any(target_os = "android", test))]

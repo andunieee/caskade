@@ -31,7 +31,7 @@ ark-core = "0.12.1"
 ark-bdk-wallet = "0.12.1"
 bitcoin = "0.32.7"
 esplora-client = { version = "0.12", default-features = false, features = ["async", "async-https", "tokio"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "default-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "default-tls"] }
 # reqwest enables rustls' `ring` provider while rustls' defaults enable `aws-lc-rs`, so one of
 # them has to be installed at startup; see `ark::install_crypto_provider`.
 rustls = { version = "0.23", features = ["ring"] }

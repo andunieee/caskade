@@ -6,6 +6,7 @@ use crate::{
     app::Route,
     ark::{on_runtime, parse_destination},
     format::{format_relative, shorten},
+    icons::server_icon,
     scan::{VIEWFINDER, Viewfinder},
     screens::{FlowRequest, flow_for, use_pending_order},
     state::Network,
@@ -272,7 +273,7 @@ impl Component for KnownList {
                 .padding((10., 0.))
                 .spacing(12.)
                 .cross_align(Alignment::center())
-                .child(server_icon(known.icon.as_deref()));
+                .child(server_icon(known.icon.as_deref(), 36.));
 
             if !editing_now {
                 let mut pending_order = self.pending_order;
@@ -455,30 +456,4 @@ fn drag_preview(title: &str) -> Rect {
         .background(colors.surface_primary)
         .shadow(Shadow::new().blur(12.).color(Color::BLACK.with_a(60)))
         .child(label().max_lines(1).text(title.to_string()))
-}
-
-/// The icon a server gave itself, if it is written into its metadata: a remote one is never
-/// fetched, as a page's images aren't.
-fn server_icon(icon: Option<&str>) -> Element {
-    use base64::Engine;
-
-    let bytes = icon
-        .and_then(|icon| icon.strip_prefix("data:"))
-        .and_then(|rest| rest.split_once(','))
-        .filter(|(meta, _)| meta.starts_with("image/") && meta.ends_with(";base64"))
-        .and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok());
-    match (icon, bytes) {
-        (Some(icon), Some(bytes)) => rect()
-            .width(Size::px(36.))
-            .height(Size::px(36.))
-            .corner_radius(10.)
-            .overflow(Overflow::Clip)
-            .child(
-                ImageViewer::new((icon.to_string(), Bytes::from(bytes)))
-                    .width(Size::px(36.))
-                    .height(Size::px(36.)),
-            )
-            .into_element(),
-        _ => icon_badge(lucide::store(), 36., ACCENT, ACCENT.with_a(36)).into_element(),
-    }
 }
