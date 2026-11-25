@@ -77,8 +77,11 @@ name = "caskade"
 path = "src/main.rs"
 
 [dev-dependencies]
+freya-testing = "=0.6.0-alpha.1"
 rqrr = { version = "0.11", default-features = false }
 
 [patch.crates-io]
 # For `CopSession::metadata`, until a freya-cop release has it.
 freya-cop = { path = "../freya-cop" }
+# For rows whose full-width children leave room for the rest, until a release has it.
+freya-hypereffect = { path = "../freya-hypereffect" }

@@ -173,12 +173,11 @@ impl Component for SkinButton {
         };
         let on_press = self.on_press.clone();
         // As wide as its label, alone in a column or next to others in a row: one stretched across
-        // the page reads as a bar more than as a button.
+        // the page reads as a bar more than as a button. Short labels (`+`) still make a button
+        // a finger can hit, but no wider: rows of them have to fit next to the rest.
         rect()
-            .maybe(self.variant != ButtonVariant::Plain, |el| {
-                el.min_width(Size::px(88.))
-            })
-            .padding((12., 20.))
+            .min_width(Size::px(44.))
+            .padding((12., 16.))
             .corner_radius(12.)
             .center()
             .background(if hovering() && self.enabled {
