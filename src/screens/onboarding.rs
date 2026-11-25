@@ -83,12 +83,6 @@ fn choose(mut step: State<Step>) -> Rect {
                 .color(colors.text_secondary)
                 .text(format!("Network: {network}")),
         )
-        .maybe_child((network == Network::Mainnet).then(|| {
-            banner(
-                "Mainnet uses real bitcoin. This wallet is young software, only use amounts you can afford to lose.",
-                NEGATIVE,
-            )
-        }))
         .child(
             Button::new()
                 .cursor(CursorIcon::Pointer)
@@ -196,10 +190,6 @@ impl Component for ShowPhrase {
                             .color(colors.text_secondary)
                             .span("Write these 12 words down on paper, in order, and keep them somewhere safe. They are the only way to recover your funds if you lose this device."),
                     )
-                    .child(banner(
-                        "Anyone who sees these words can take your funds. Never share them or store them in a screenshot.",
-                        NEGATIVE,
-                    ))
                     .child(seed_grid(&self.mnemonic))
                     .maybe_child(error.read().clone().map(|e| banner(e, NEGATIVE)))
                     .child(

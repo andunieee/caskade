@@ -24,6 +24,16 @@ pub struct FlowRequest {
     pub session: Option<String>,
 }
 
+/// What the order screen shows in place of a flow, for screenshots: a page drawn from a host
+/// that never talks to anyone.
+#[cfg(test)]
+#[derive(Clone)]
+pub struct DemoOrder {
+    pub name: String,
+    pub endpoint: String,
+    pub host: freya_hypereffect::SharedHost,
+}
+
 /// The flow the order screen opens next, set by whoever navigates there.
 #[derive(Clone, Copy)]
 pub struct PendingOrder(pub State<Option<FlowRequest>>);
@@ -95,6 +105,21 @@ pub struct OrderScreen;
 
 impl Component for OrderScreen {
     fn render(&self) -> impl IntoElement {
+        #[cfg(test)]
+        if let Some(demo) = try_consume_context::<DemoOrder>() {
+            let rev = use_state(|| 0u64);
+            let skin = use_hook(CaskadeSkin::shared);
+            let page = freya_hypereffect::HyperView::new(demo.host, rev).skin(skin);
+            return rect()
+                .expanded()
+                .child(order_page(
+                    Some(demo.name),
+                    &demo.endpoint,
+                    false,
+                    page.into_element(),
+                ))
+                .into_element();
+        }
         let wallet = use_wallet();
         let mut pending = use_pending_order();
         let sheet = use_state(|| None::<Sheet>);
@@ -220,7 +245,6 @@ impl Component for OrderScreen {
                 .or_else(|| s.uri().name().map(str::to_string));
             (name, s.uri().endpoint.clone(), s.uri().relay.is_some())
         };
-        let colors = palette();
         let page = match lost.read().clone() {
             Some(snapshot) => rect()
                 .width(Size::fill())
@@ -245,42 +269,7 @@ impl Component for OrderScreen {
 
         rect()
             .expanded()
-            .child(
-                ScrollView::new()
-                    .width(Size::fill())
-                    .height(Size::fill())
-                    .child(page_header(
-                        name.clone().unwrap_or_else(|| "Order".to_string()),
-                        true,
-                    ))
-                    .child(
-                        rect()
-                            .width(Size::fill())
-                            .padding((0., 16., 24., 16.))
-                            .spacing(14.)
-                            .child(
-                                // What identifies a server is its key, not what it calls itself.
-                                rect()
-                                    .horizontal()
-                                    .width(Size::fill())
-                                    .spacing(8.)
-                                    .cross_align(Alignment::center())
-                                    .child(icon(lucide::shield_check(), 16., colors.text_secondary))
-                                    .child(
-                                        label()
-                                            .font_size(12.)
-                                            .color(colors.text_secondary)
-                                            .max_lines(1)
-                                            .text(format!(
-                                                "Server {}{}",
-                                                shorten(&endpoint, 8, 8),
-                                                if via_relay { " · custom relay" } else { "" }
-                                            )),
-                                    ),
-                            )
-                            .child(page),
-                    ),
-            )
+            .child(order_page(name.clone(), &endpoint, via_relay, page))
             .maybe_child(
                 unpaid
                     .read()
@@ -300,6 +289,45 @@ impl Component for OrderScreen {
             }))
             .into_element()
     }
+}
+
+/// The page of an order: who it is with, and what their server shows.
+fn order_page(name: Option<String>, endpoint: &str, via_relay: bool, page: Element) -> ScrollView {
+    let colors = palette();
+    ScrollView::new()
+        .width(Size::fill())
+        .height(Size::fill())
+        .child(page_header(
+            name.unwrap_or_else(|| "Order".to_string()),
+            true,
+        ))
+        .child(
+            rect()
+                .width(Size::fill())
+                .padding((0., 16., 24., 16.))
+                .spacing(14.)
+                .child(
+                    // What identifies a server is its key, not what it calls itself.
+                    rect()
+                        .horizontal()
+                        .width(Size::fill())
+                        .spacing(8.)
+                        .cross_align(Alignment::center())
+                        .child(icon(lucide::shield_check(), 16., colors.text_secondary))
+                        .child(
+                            label()
+                                .font_size(12.)
+                                .color(colors.text_secondary)
+                                .max_lines(1)
+                                .text(format!(
+                                    "Server {}{}",
+                                    shorten(endpoint, 8, 8),
+                                    if via_relay { " · custom relay" } else { "" }
+                                )),
+                        ),
+                )
+                .child(page),
+        )
 }
 
 /// Keep the flow in the list of orders, so it can be reopened with the same session. Until the

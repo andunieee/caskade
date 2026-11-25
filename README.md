@@ -11,6 +11,16 @@ An [Arkade](https://arkadeos.com) wallet for desktop and Android, built with [Fr
 - One recovery phrase covers everything: the Ark keys, the Cassis node's identity and the key Cassis HTLCs are locked to all derive from it.
 - **One network per build**: a binary is compiled for Mutinynet or mainnet (or regtest), never switched from inside the app. Each network gets its own data directory, so both builds can live on one machine or phone.
 
+<p align="center">
+  <img src="docs/screenshots/home-mobile.png" alt="The wallet's home screen" width="240">
+  <img src="docs/screenshots/activity-mobile.png" alt="The activity list, with memos" width="240">
+  <img src="docs/screenshots/order-mobile.png" alt="A subscription renewal page sent by a merchant" width="240">
+</p>
+
+<p align="center"><img src="docs/screenshots/order-desktop.png" alt="An order page on desktop" width="760"></p>
+
+The screenshots are drawn from made-up data by `src/shots/`: `cargo test --no-default-features --features mainnet readme_screenshots -- --ignored` draws them again.
+
 ## Install
 
 Grab the file for your system from the [latest release](https://github.com/andunieee/caskade/releases/latest), or use the commands below, which all download the latest one. They install the **mainnet** build; replace `mainnet` with `mutinynet` in the pattern for Arkade's public signet build.
@@ -121,6 +131,7 @@ src/
     store.rs         payments as the history shows them, orders, known addresses
   storage.rs       recovery phrase, settings and transaction memo files
   frozen.rs        the last screen of an order, kept and drawn again
+  shots/           the README screenshots, drawn headless from made-up data
   screens/         home, send, pay, order, receive, transaction, internals, settings, onboarding
   ui.rs            shared widgets
 android/           Gradle project that wraps the Rust cdylib

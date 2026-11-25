@@ -372,6 +372,26 @@ pub fn use_wallet() -> Wallet {
     use_consume::<Wallet>()
 }
 
+/// A wallet that never connects and shows `snapshot`, for drawing screens with made-up data.
+#[cfg(test)]
+pub fn use_fake_wallet(status: Status, snapshot: Option<Snapshot>, prices: Prices) -> Wallet {
+    let model = use_state(move || Model {
+        status,
+        snapshot,
+        backed_up: true,
+        ..Model::default()
+    });
+    let wallet = Wallet {
+        model,
+        prices: use_state(move || prices),
+        reconnects: use_state(|| 0),
+        next_op: use_state(|| 0),
+        scope: use_hook(current_scope_id),
+    };
+    use_provide_context(move || wallet);
+    wallet
+}
+
 /// Creates the wallet, connects to the Ark server and keeps the snapshot fresh.
 pub fn use_wallet_provider() -> Wallet {
     let model = use_state(Model::default);

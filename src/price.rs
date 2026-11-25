@@ -8,6 +8,11 @@ use crate::state::Currency;
 pub struct Prices(HashMap<Currency, f64>);
 
 impl Prices {
+    #[cfg(test)]
+    pub fn of(currency: Currency, price: f64) -> Self {
+        Self(HashMap::from([(currency, price)]))
+    }
+
     pub fn get(&self, currency: Currency) -> Option<f64> {
         self.0.get(&currency).copied()
     }
