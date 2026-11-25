@@ -42,14 +42,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 rand = "0.8"
 anyhow = "1"
 jiff = "0.2"
-freya-hypereffect = "0.2.1"
-freya-cop = "0.2.0"
+freya-hypereffect = "0.2.2"
+freya-cop = "0.2.1"
 iroh = "1.0.3"
 hypereffect = "0.7.0"
 base64 = "0.22"
-cassis-core = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2" }
-cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", features = ["arkade"] }
-cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", default-features = false, features = ["arkade"] }
+cassis-core = { git = "https://github.com/andunieee/cassis", rev = "1b371241c2d69644e310d176c27336eaacb42d5a" }
+cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "1b371241c2d69644e310d176c27336eaacb42d5a", features = ["arkade"] }
+cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "1b371241c2d69644e310d176c27336eaacb42d5a", default-features = false, features = ["arkade"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 lowercase-hex = "0.1"
@@ -80,8 +80,3 @@ path = "src/main.rs"
 freya-testing = "=0.6.0-alpha.1"
 rqrr = { version = "0.11", default-features = false }
 
-[patch.crates-io]
-# For `CopSession::metadata`, until a freya-cop release has it.
-freya-cop = { path = "../freya-cop" }
-# For rows whose full-width children leave room for the rest, until a release has it.
-freya-hypereffect = { path = "../freya-hypereffect" }
