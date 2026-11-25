@@ -9,7 +9,7 @@ use crate::{
     wallet::{OpState, Status, use_wallet},
 };
 
-/// How many transactions the home screen shows; the Activity tab has them all.
+/// How many transactions the home screen shows; the Activity screen has them all.
 const LATEST: usize = 5;
 
 #[derive(PartialEq)]
@@ -42,21 +42,24 @@ impl Component for HomeScreen {
                                 rect()
                                     .horizontal()
                                     .width(Size::fill())
-                                    .content(Content::flex())
                                     .cross_align(Alignment::center())
                                     .padding((0., 4., 4., 4.))
+                                    .spacing(4.)
+                                    .cursor(CursorIcon::Pointer)
+                                    .on_press(|_| {
+                                        RouterContext::get().push(Route::Activity);
+                                    })
                                     .child(
                                         label()
-                                            .width(Size::flex(1.))
                                             .font_size(18.)
                                             .font_weight(FontWeight::BOLD)
                                             .text("Latest activity"),
                                     )
-                                    .maybe(transactions.len() > LATEST, |el| {
-                                        el.child(text_link("See all", || {
-                                            let _ = RouterContext::get().replace(Route::Activity);
-                                        }))
-                                    }),
+                                    .child(icon(
+                                        lucide::chevron_right(),
+                                        20.,
+                                        palette().text_secondary,
+                                    )),
                             )
                             .child(TransactionList {
                                 transactions: transactions.into_iter().take(LATEST).collect(),
@@ -64,15 +67,6 @@ impl Component for HomeScreen {
                     ),
             )
     }
-}
-
-fn text_link(text: &'static str, mut on_press: impl FnMut() + 'static) -> Label {
-    label()
-        .font_size(13.)
-        .color(ACCENT)
-        .cursor(CursorIcon::Pointer)
-        .on_press(move |_| on_press())
-        .text(text)
 }
 
 /// Every transaction of the history, newest first.
@@ -86,7 +80,7 @@ impl Component for ActivityScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Activity", false))
+            .child(page_header("Activity", true))
             .child(
                 rect()
                     .width(Size::fill())
@@ -490,7 +484,7 @@ fn action_row() -> Rect {
         .spacing(12.)
         .child(action_button("Pay", lucide::scan_line(), Route::Send))
         .child(action_button(
-            "Receive",
+            "Request",
             lucide::arrow_down_left(),
             Route::Receive,
         ))

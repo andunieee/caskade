@@ -53,6 +53,11 @@ pub fn normalize_relay(relay: &str) -> Option<String> {
     Some(format!("{scheme}://{host}"))
 }
 
+/// A relay as shown: `wss://` goes without saying, `ws://` is spelled out.
+pub fn display_relay(relay: &str) -> &str {
+    relay.strip_prefix("wss://").unwrap_or(relay)
+}
+
 /// The Cassis network of the Ark server at `server`: only servers at the root of their host
 /// have one.
 pub fn network_id(server: &str) -> Result<NetworkId, String> {
@@ -625,6 +630,8 @@ mod tests {
         );
         assert_eq!(normalize_relay("https://relay.example.com"), None);
         assert_eq!(normalize_relay("wss://"), None);
+        assert_eq!(display_relay("wss://nos.lol"), "nos.lol");
+        assert_eq!(display_relay("ws://localhost:7777"), "ws://localhost:7777");
         assert_eq!(normalize_relay(""), None);
         assert_eq!(normalize_relay("nos .lol"), None);
     }

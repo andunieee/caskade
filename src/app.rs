@@ -173,7 +173,6 @@ fn sidebar(colors: ColorsSheet) -> Rect {
             "Receive",
             lucide::arrow_down_left,
         ))
-        .child(NavTab::sidebar(Route::Activity, "Activity", lucide::list))
         .child(NavTab::sidebar(Route::Internals, "Internals", lucide::cpu))
         .child(NavTab::sidebar(
             Route::Settings,
@@ -206,7 +205,6 @@ fn bottom_nav(colors: ColorsSheet) -> Rect {
             "Receive",
             lucide::arrow_down_left,
         ))
-        .child(NavTab::new(Route::Activity, "Activity", lucide::list))
         .child(NavTab::new(Route::Internals, "Internals", lucide::cpu))
         .child(NavTab::new(Route::Settings, "Settings", lucide::settings))
 }
@@ -253,7 +251,7 @@ impl Component for NavTab {
 
         let active = match (&self.route, &current) {
             (Route::Send, Route::Pay { .. } | Route::Order) => true,
-            (Route::Activity, Route::Transaction { .. }) => true,
+            (Route::Home, Route::Activity | Route::Transaction { .. }) => true,
             (a, b) => a == b,
         };
         let color = if active {

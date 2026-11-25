@@ -105,15 +105,6 @@ impl Component for SettingsScreen {
                                 "Security",
                                 rect()
                                     .width(Size::fill())
-                                    .maybe_child((!backed_up).then(|| {
-                                        rect()
-                                            .width(Size::fill())
-                                            .padding((10., 0., 4., 0.))
-                                            .child(banner(
-                                                "Your recovery phrase is not backed up yet. Write it down, then check it.",
-                                                NEGATIVE,
-                                            ))
-                                    }))
                                     .child(action_row(
                                         lucide::key_round(),
                                         "Show recovery phrase",
@@ -204,6 +195,15 @@ impl Component for SettingsScreen {
     }
 }
 
+/// The relays as the setting shows them, without the `wss://` they all have.
+fn shown(relays: &[String]) -> String {
+    relays
+        .iter()
+        .map(|r| crate::cassis::display_relay(r))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The wallet on Cassis, and the relays its payments find routes on.
 #[derive(PartialEq)]
 struct CassisSettings;
@@ -212,7 +212,7 @@ impl Component for CassisSettings {
     fn render(&self) -> impl IntoElement {
         let mut settings = use_settings();
         let wallet = use_wallet();
-        let current = settings.read().relays.join(", ");
+        let current = shown(&settings.read().relays);
         let mut relays = use_state(|| current.clone());
         let mut error = use_state(|| None::<String>);
         let colors = palette();
@@ -237,7 +237,7 @@ impl Component for CassisSettings {
                     Some(relay) if !list.contains(&relay) => list.push(relay),
                     Some(_) => {}
                     None => {
-                        error.set(Some(format!("{relay} is not a wss:// relay")));
+                        error.set(Some(format!("{relay} is not a relay")));
                         return;
                     }
                 }
@@ -247,7 +247,7 @@ impl Component for CassisSettings {
                 return;
             }
             error.set(None);
-            relays.set(list.join(", "));
+            relays.set(shown(&list));
             settings.write().relays = list;
         };
 
@@ -283,15 +283,7 @@ impl Component for CassisSettings {
                     .child(copyable_row("Node", &c.node_id()))
             }))
             .child(divider())
-            .child(text_setting("Relays", relays, move |_| save()))
-            .child(
-                paragraph()
-                    .width(Size::fill())
-                    .padding((0., 0., 8., 0.))
-                    .font_size(12.)
-                    .color(colors.text_secondary)
-                    .span("Where Cassis routes are looked up when a payment needs one. Separate them with commas."),
-            )
+            .child(text_setting("Route sources", relays, move |_| save()))
             .maybe_child(error.read().clone().map(|e| {
                 rect()
                     .width(Size::fill())
@@ -299,19 +291,16 @@ impl Component for CassisSettings {
                     .child(banner(e, NEGATIVE))
             }))
             .child(
-                rect()
-                    .width(Size::fill())
-                    .padding((4., 0., 12., 0.))
-                    .child(
-                        Button::new()
-                            .cursor(CursorIcon::Pointer)
-                            .expanded()
-                            .width(Size::fill())
-                            .filled()
-                            .enabled(relays.read().trim() != current)
-                            .on_press(move |_| save())
-                            .child("Save relays"),
-                    ),
+                rect().width(Size::fill()).padding((4., 0., 12., 0.)).child(
+                    Button::new()
+                        .cursor(CursorIcon::Pointer)
+                        .expanded()
+                        .width(Size::fill())
+                        .filled()
+                        .enabled(relays.read().trim() != current)
+                        .on_press(move |_| save())
+                        .child("Save relays"),
+                ),
             )
     }
 }
