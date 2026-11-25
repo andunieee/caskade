@@ -152,6 +152,9 @@ impl Component for TransactionScreen {
                                 ))
                             }),
                     ))
+                    .child(MemoEditor {
+                        txid: tx.txid.clone(),
+                    })
                     .maybe_child(tx.cassis.as_ref().map(|c| cassis_details(c, unit)))
                     .maybe_child(tx.cassis.as_ref().and_then(|c| htlc_details(c, &tx.txid)))
                     .maybe_child(
@@ -369,4 +372,98 @@ fn order_details(order: Order, mut pending_order: State<Option<FlowRequest>>) ->
                 })
                 .child("Reopen the order")
         }))
+}
+
+/// The user's own note on a transaction.
+#[derive(PartialEq)]
+struct MemoEditor {
+    txid: String,
+}
+
+impl Component for MemoEditor {
+    fn render(&self) -> impl IntoElement {
+        let mut memos = use_memos();
+        let mut editing = use_state(|| false);
+        let mut text = use_state(String::new);
+        let colors = palette();
+        let memo = memos.read().get(&self.txid).cloned();
+
+        let content = if editing() {
+            let save = {
+                let txid = self.txid.clone();
+                move || {
+                    let typed = text.read().trim().to_string();
+                    if typed.is_empty() {
+                        memos.write().remove(&txid);
+                    } else {
+                        memos.write().insert(txid.clone(), typed);
+                    }
+                    editing.set(false);
+                }
+            };
+            let mut save_on_press = save.clone();
+            let mut save = save;
+            rect()
+                .width(Size::fill())
+                .padding((10., 0.))
+                .spacing(10.)
+                .child(
+                    Input::new(text)
+                        .width(Size::fill())
+                        .placeholder("What it was for")
+                        .on_submit(move |_| save()),
+                )
+                .child(
+                    rect()
+                        .horizontal()
+                        .width(Size::fill())
+                        .content(Content::flex())
+                        .spacing(8.)
+                        .child(
+                            Button::new()
+                                .cursor(CursorIcon::Pointer)
+                                .expanded()
+                                .width(Size::flex(1.))
+                                .flat()
+                                .on_press(move |_| editing.set(false))
+                                .child("Cancel"),
+                        )
+                        .child(
+                            Button::new()
+                                .cursor(CursorIcon::Pointer)
+                                .expanded()
+                                .width(Size::flex(1.))
+                                .filled()
+                                .on_press(move |_| save_on_press())
+                                .child("Save"),
+                        ),
+                )
+        } else {
+            let current = memo.clone().unwrap_or_default();
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .padding((10., 0.))
+                .spacing(12.)
+                .cross_align(Alignment::center())
+                .cursor(CursorIcon::Pointer)
+                .on_press(move |_| {
+                    text.set(current.clone());
+                    editing.set(true);
+                })
+                .child(
+                    paragraph()
+                        .width(Size::flex(1.))
+                        .color(if memo.is_some() {
+                            colors.text_primary
+                        } else {
+                            colors.text_secondary
+                        })
+                        .span(memo.unwrap_or_else(|| "Add a note to remember it by".to_string())),
+                )
+                .child(icon(lucide::pencil(), 18., colors.text_secondary))
+        };
+        section("Memo", content)
+    }
 }

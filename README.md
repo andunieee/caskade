@@ -5,8 +5,9 @@
 An [Arkade](https://arkadeos.com) wallet for desktop and Android, built with [Freya](https://github.com/marc2332/freya), that also pays with [Cassis](https://github.com/andunieee/cassis) through the [Cassis Order Protocol](https://github.com/cassiscash/cassis_order_protocol) (COP).
 
 - **Ark**: send and receive offchain, deposit onchain through boarding, withdraw through a batch, renew coins before they expire, and exit unilaterally.
-- **Cassis**: scan or paste a `cop://` address, or a web address that publishes one, on the Send screen. An order is a hypereffect page the merchant streams; when it sends an invoice the wallet shows its own payment screen for it, and when it offers money (a refund) the wallet makes an invoice for it. Payments show in the history next to the Ark transactions they made, with their route, the order they were paid in (to reopen it) and the HTLC transactions that locked, claimed or took them back; the coins locked in HTLCs still waiting are on the home screen.
+- **Cassis**: scan or paste a `cop://` address, or a web address that publishes one, on the Pay screen, which also lists the addresses whose servers can start new orders (with the name, description and icon they first gave; they can be renamed, hidden and dragged into another order). An order is a hypereffect page the merchant streams; when it sends an invoice the wallet shows its own payment screen for it, and when it offers money (a refund) the wallet makes an invoice for it. Payments show in the history next to the Ark transactions they made, with their route, the order they were paid in (to reopen it, or to see its last screen if the server no longer has it) and the HTLC transactions that locked, claimed or took them back; the coins locked in HTLCs still waiting are on the home screen.
 - **Receiving with Cassis**: the Receive screen makes a `cop://` link, as a QR code, to the wallet's own payment portal, a COP server it runs while it is open. The link either sets the amount, and the payer's wallet gets the invoice as soon as it connects, or leaves the amount to the payer, and the page only asks them for it. The wallet keeps no record of these invoices: their metadata brings the terms back with the payment.
+- **Memos**: any transaction of the history, Ark or Cassis, can get a note of your own on its details screen; the activity list shows it under the title.
 - One recovery phrase covers everything: the Ark keys, the Cassis node's identity and the key Cassis HTLCs are locked to all derive from it.
 - **One network per build**: a binary is compiled for Mutinynet or mainnet (or regtest), never switched from inside the app. Each network gets its own data directory, so both builds can live on one machine or phone.
 
@@ -117,15 +118,16 @@ src/
   cassis/          Cassis on the wallet's own coins
     mod.rs           the node, paying an invoice, answering an invoicerequest, history
     htlc.rs          VHTLCs locked, claimed and refunded by the Ark client
-    store.rs         payments as the history shows them, recent orders
-  storage.rs       recovery phrase and settings files
+    store.rs         payments as the history shows them, orders, known addresses
+  storage.rs       recovery phrase, settings and transaction memo files
+  frozen.rs        the last screen of an order, kept and drawn again
   screens/         home, send, pay, order, receive, transaction, internals, settings, onboarding
   ui.rs            shared widgets
 android/           Gradle project that wraps the Rust cdylib
 packaging/         icons, Linux/Windows/macOS packages and the Zapstore publisher
 ```
 
-The Ark server is a Cassis network: `arkade` for `arkade.computer`, `arkade::mutinynet` for Mutinynet, `arkade::<host>` for any other server at the root of its host. Cassis gets no wallet of its own. Paying locks a VHTLC with an offchain send from the wallet's coins, being paid claims the VHTLC into the wallet's own address, and failed payments are refunded once they expire. The VHTLCs are built with `cassis-arkade`'s helpers, so they are the ones Cassis routers expect. The node keeps its database in `cassis/<id>/wallet.redb` in the data directory, and the wallet its records of payments and orders in `cassis/<id>/caskade.json` beside it.
+The Ark server is a Cassis network: `arkade` for `arkade.computer`, `arkade::mutinynet` for Mutinynet, `arkade::<host>` for any other server at the root of its host. Cassis gets no wallet of its own. Paying locks a VHTLC with an offchain send from the wallet's coins, being paid claims the VHTLC into the wallet's own address, and failed payments are refunded once they expire. The VHTLCs are built with `cassis-arkade`'s helpers, so they are the ones Cassis routers expect. The node keeps its database in `cassis/<id>/wallet.redb` in the data directory, and the wallet its records of payments, orders and order addresses in `cassis/<id>/caskade.json` beside it, and the last screen of each order in `cassis/<id>/orders/`.
 
 The page of an order is drawn by [`freya-hypereffect`](https://crates.io/crates/freya-hypereffect) and the protocol is [`freya-cop`](https://crates.io/crates/freya-cop).
 

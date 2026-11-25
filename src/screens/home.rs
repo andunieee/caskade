@@ -412,12 +412,6 @@ impl Component for BalanceCard {
                     ),
                 ));
             }
-            if let Some(expiry) = s.soonest_expiry() {
-                extras.push((
-                    lucide::refresh_cw(),
-                    format!("Renews automatically, expires {}", format_relative(expiry)),
-                ));
-            }
         }
 
         let main = format_amount(balance_sat, unit);
@@ -603,6 +597,7 @@ impl Component for TransactionRow {
         let fiat = fiat.text(tx.amount_sat.abs());
         let when = tx.time.map_or("Unconfirmed".to_string(), format_time);
         let subtitle = format!("{when} · {network}");
+        let memo = use_memos().read().get(&tx.txid).cloned();
 
         rect()
             .horizontal()
@@ -640,6 +635,13 @@ impl Component for TransactionRow {
                             )
                             .maybe(tx.pending, |el| el.child(pill("Pending", ACCENT))),
                     )
+                    .maybe_child(memo.map(|memo| {
+                        label()
+                            .font_size(13.)
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis)
+                            .text(memo)
+                    }))
                     .child(
                         label()
                             .font_size(12.)

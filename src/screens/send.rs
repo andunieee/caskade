@@ -89,7 +89,7 @@ impl Component for SendScreen {
         let error = use_state(|| None::<String>);
         let resolving = use_state(|| false);
         let live = use_state(|| false);
-        let mut pending_order = use_pending_order();
+        let pending_order = use_pending_order();
         let colors = palette();
         let network = Network::CURRENT;
         let has_manual = !manual.read().trim().is_empty();
@@ -100,50 +100,6 @@ impl Component for SendScreen {
             resolving,
             pending_order,
         };
-        let orders = wallet.cassis().map(|c| c.orders()).unwrap_or_default();
-        let recent: Vec<Element> = orders
-            .into_iter()
-            .take(8)
-            .filter_map(|order| {
-                let uri = CopUri::parse(&order.uri).ok()?;
-                let title = order
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| shorten(&uri.endpoint, 8, 8));
-                let session = order.session.clone();
-                Some(
-                    rect()
-                        .key(&order.session)
-                        .horizontal()
-                        .width(Size::fill())
-                        .content(Content::flex())
-                        .padding((10., 0.))
-                        .spacing(12.)
-                        .cross_align(Alignment::center())
-                        .cursor(CursorIcon::Pointer)
-                        .on_press(move |_| {
-                            pending_order.set(Some(FlowRequest {
-                                uri: uri.clone(),
-                                session: Some(session.clone()),
-                            }));
-                            let _ = RouterContext::get().push(Route::Order);
-                        })
-                        .child(icon_badge(lucide::store(), 36., ACCENT, ACCENT.with_a(36)))
-                        .child(
-                            rect()
-                                .width(Size::flex(1.))
-                                .child(label().max_lines(1).text(title))
-                                .child(
-                                    label()
-                                        .font_size(12.)
-                                        .color(colors.text_secondary)
-                                        .text(format_relative(order.last_opened as i64)),
-                                ),
-                        )
-                        .into_element(),
-                )
-            })
-            .collect();
 
         #[cfg(target_os = "android")]
         {
@@ -245,12 +201,284 @@ impl Component for SendScreen {
                                 "Continue"
                             }),
                     )
-                    .maybe(!recent.is_empty(), |el| {
-                        el.child(section(
-                            "Recent orders",
-                            rect().width(Size::fill()).children(recent),
-                        ))
-                    }),
+                    .child(KnownList { pending_order }),
             )
+    }
+}
+
+/// What is dragged to reorder the known URIs: one of them.
+#[derive(Clone, PartialEq)]
+struct Dragged(String);
+
+/// The COP URIs to start a new order from. In edit mode they are renamed, hidden and dragged
+/// into another order instead of opened.
+#[derive(PartialEq)]
+struct KnownList {
+    pending_order: State<Option<FlowRequest>>,
+}
+
+impl Component for KnownList {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let mut editing = use_state(|| false);
+        // The URI being renamed, and its name as typed.
+        let mut renaming = use_state(|| None::<String>);
+        let mut name = use_state(String::new);
+        // The store is not state: this redraws the list after it changes.
+        let mut changed = use_state(|| 0u32);
+        let mut over = use_state(|| None::<String>);
+        let dragging = use_drag::<Dragged>().read().is_some();
+        let colors = palette();
+        let _ = changed();
+
+        let Some(cassis) = wallet.cassis() else {
+            return rect().into_element();
+        };
+        let known = cassis.known_uris();
+        if known.is_empty() {
+            return rect().into_element();
+        }
+        let editing_now = editing();
+
+        let rows = known.into_iter().filter_map(|known| {
+            let uri = CopUri::parse(&known.uri).ok()?;
+            let title = known
+                .label
+                .clone()
+                .or(known.name.clone())
+                .or_else(|| uri.name().map(str::to_string))
+                .unwrap_or_else(|| shorten(&uri.endpoint, 8, 8));
+            let detail = known
+                .description
+                .clone()
+                .unwrap_or_else(|| format_relative(known.last_opened as i64));
+            let id = known.uri.clone();
+            let is_renaming = renaming.read().as_deref() == Some(id.as_str());
+            let text = rect()
+                .width(Size::flex(1.))
+                .child(label().max_lines(1).text(title.clone()))
+                .child(
+                    label()
+                        .font_size(12.)
+                        .color(colors.text_secondary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(detail),
+                );
+            let row = rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .padding((10., 0.))
+                .spacing(12.)
+                .cross_align(Alignment::center())
+                .child(server_icon(known.icon.as_deref()));
+
+            if !editing_now {
+                let mut pending_order = self.pending_order;
+                return Some(
+                    row.key(&id)
+                        .cursor(CursorIcon::Pointer)
+                        .on_press(move |_| {
+                            pending_order.set(Some(FlowRequest {
+                                uri: uri.clone(),
+                                session: None,
+                            }));
+                            let _ = RouterContext::get().push(Route::Order);
+                        })
+                        .child(text)
+                        .into_element(),
+                );
+            }
+
+            let save = {
+                let (cassis, id) = (cassis.clone(), id.clone());
+                move || {
+                    let typed = name.read().trim().to_string();
+                    cassis.rename_uri(&id, (!typed.is_empty()).then_some(typed));
+                    renaming.set(None);
+                    *changed.write() += 1;
+                }
+            };
+            let row = if is_renaming {
+                let mut save = save.clone();
+                let mut save_again = save.clone();
+                row.child(
+                    Input::new(name)
+                        .width(Size::flex(1.))
+                        .placeholder("Name")
+                        .on_submit(move |_| save()),
+                )
+                .child(small_button(lucide::check(), ACCENT, move || save_again()))
+            } else {
+                let hide = {
+                    let (cassis, id) = (cassis.clone(), id.clone());
+                    move || {
+                        cassis.hide_uri(&id);
+                        *changed.write() += 1;
+                    }
+                };
+                let (id_for_rename, title_for_rename) = (id.clone(), title.clone());
+                row.child(text)
+                    .child(small_button(
+                        lucide::pencil(),
+                        colors.text_secondary,
+                        move || {
+                            name.set(title_for_rename.clone());
+                            renaming.set(Some(id_for_rename.clone()));
+                        },
+                    ))
+                    .child(small_button(lucide::eye_off(), NEGATIVE, hide))
+                    .child(
+                        DragZone::new(Dragged(id.clone()))
+                            .drag_element(drag_preview(&title))
+                            .child(rect().padding(6.).cursor(CursorIcon::Grab).child(icon(
+                                lucide::grip_vertical(),
+                                18.,
+                                colors.text_secondary,
+                            ))),
+                    )
+            };
+            let highlighted = dragging && over.read().as_deref() == Some(id.as_str());
+            let target = id.clone();
+            let cassis = cassis.clone();
+            Some(
+                DropZone::new(move |Dragged(dragged): Dragged| {
+                    cassis.move_uri(&dragged, Some(&target));
+                    over.set(None);
+                    *changed.write() += 1;
+                })
+                .on_drag_over({
+                    let id = id.clone();
+                    move |inside: bool| over.set(inside.then(|| id.clone()))
+                })
+                .key(&id)
+                .width(Size::fill())
+                .child(
+                    rect()
+                        .width(Size::fill())
+                        .border(
+                            Border::new()
+                                .fill(if highlighted {
+                                    ACCENT
+                                } else {
+                                    Color::TRANSPARENT
+                                })
+                                .width(BorderWidth {
+                                    top: 2.,
+                                    ..Default::default()
+                                })
+                                .alignment(BorderAlignment::Inner),
+                        )
+                        .child(row),
+                )
+                .into_element(),
+            )
+        });
+        let rows: Vec<Element> = rows.collect();
+
+        let end = (editing_now && dragging).then(|| {
+            let cassis = cassis.clone();
+            DropZone::new(move |Dragged(dragged): Dragged| {
+                cassis.move_uri(&dragged, None);
+                *changed.write() += 1;
+            })
+            .width(Size::fill())
+            .child(
+                label()
+                    .width(Size::fill())
+                    .padding((10., 0.))
+                    .font_size(12.)
+                    .color(colors.text_secondary)
+                    .text("Drop here to move it last"),
+            )
+        });
+
+        rect()
+            .width(Size::fill())
+            .spacing(8.)
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .content(Content::flex())
+                    .cross_align(Alignment::center())
+                    .margin((0., 4.))
+                    .child(
+                        label()
+                            .width(Size::flex(1.))
+                            .font_size(13.)
+                            .font_weight(FontWeight::BOLD)
+                            .color(colors.text_secondary)
+                            .text("ORDER AGAIN"),
+                    )
+                    .child(
+                        label()
+                            .font_size(13.)
+                            .color(ACCENT)
+                            .cursor(CursorIcon::Pointer)
+                            .on_press(move |_| {
+                                renaming.set(None);
+                                editing.set(!editing_now);
+                            })
+                            .text(if editing_now { "Done" } else { "Edit" }),
+                    ),
+            )
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .background(colors.surface_secondary)
+                    .corner_radius(16.)
+                    .padding((4., 14.))
+                    .children(rows)
+                    .maybe_child(end),
+            )
+            .into_element()
+    }
+}
+
+fn small_button(bytes: Bytes, color: Color, mut on_press: impl FnMut() + 'static) -> Rect {
+    rect()
+        .padding(6.)
+        .corner_radius(99.)
+        .cursor(CursorIcon::Pointer)
+        .on_press(move |_| on_press())
+        .child(icon(bytes, 18., color))
+}
+
+/// What follows the pointer while a URI is dragged.
+fn drag_preview(title: &str) -> Rect {
+    let colors = palette();
+    rect()
+        .padding((8., 12.))
+        .corner_radius(10.)
+        .background(colors.surface_primary)
+        .shadow(Shadow::new().blur(12.).color(Color::BLACK.with_a(60)))
+        .child(label().max_lines(1).text(title.to_string()))
+}
+
+/// The icon a server gave itself, if it is written into its metadata: a remote one is never
+/// fetched, as a page's images aren't.
+fn server_icon(icon: Option<&str>) -> Element {
+    use base64::Engine;
+
+    let bytes = icon
+        .and_then(|icon| icon.strip_prefix("data:"))
+        .and_then(|rest| rest.split_once(','))
+        .filter(|(meta, _)| meta.starts_with("image/") && meta.ends_with(";base64"))
+        .and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok());
+    match (icon, bytes) {
+        (Some(icon), Some(bytes)) => rect()
+            .width(Size::px(36.))
+            .height(Size::px(36.))
+            .corner_radius(10.)
+            .overflow(Overflow::Clip)
+            .child(
+                ImageViewer::new((icon.to_string(), Bytes::from(bytes)))
+                    .width(Size::px(36.))
+                    .height(Size::px(36.)),
+            )
+            .into_element(),
+        _ => icon_badge(lucide::store(), 36., ACCENT, ACCENT.with_a(36)).into_element(),
     }
 }

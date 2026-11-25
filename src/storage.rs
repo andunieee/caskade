@@ -4,7 +4,7 @@
 //! The recovery phrase is stored as plain text with owner-only permissions. On Android
 //! the directory is private to the app, but the phrase is not encrypted at rest.
 
-use std::{fs, io, path::PathBuf, sync::OnceLock};
+use std::{collections::BTreeMap, fs, io, path::PathBuf, sync::OnceLock};
 
 use bip39::Mnemonic;
 use rand::RngCore;
@@ -44,7 +44,8 @@ fn default_data_dir() -> PathBuf {
 pub(crate) fn write_private(name: &str, contents: &str) -> io::Result<()> {
     use std::io::Write;
 
-    fs::create_dir_all(data_dir())?;
+    let path = data_dir().join(name);
+    fs::create_dir_all(path.parent().unwrap_or(&data_dir()))?;
     // Write to a temporary file first so a crash never leaves a truncated file behind.
     let temp = data_dir().join(format!("{name}.tmp"));
     let mut options = fs::OpenOptions::new();
@@ -54,14 +55,14 @@ pub(crate) fn write_private(name: &str, contents: &str) -> io::Result<()> {
     let mut file = options.open(&temp)?;
     file.write_all(contents.as_bytes())?;
     file.sync_all()?;
-    fs::rename(temp, data_dir().join(name))
+    fs::rename(temp, path)
 }
 
 pub(crate) fn read(name: &str) -> Option<String> {
     fs::read_to_string(data_dir().join(name)).ok()
 }
 
-fn remove(name: &str) -> io::Result<()> {
+pub(crate) fn remove(name: &str) -> io::Result<()> {
     match fs::remove_file(data_dir().join(name)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -149,7 +150,34 @@ pub fn set_exit_started(started: bool) {
 pub fn wipe() -> io::Result<()> {
     remove("mnemonic")?;
     remove("backed_up")?;
-    remove("exit_started")
+    remove("exit_started")?;
+    remove(MEMOS)
+}
+
+const MEMOS: &str = "memos.json";
+
+/// The user's notes on transactions, by the id the history gives them.
+pub fn load_memos() -> BTreeMap<String, String> {
+    read(MEMOS)
+        .and_then(|text| {
+            serde_json::from_str(&text)
+                .inspect_err(|e| log::warn!("could not read the memos: {e}"))
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+pub fn save_memos(memos: &BTreeMap<String, String>) {
+    let text = match serde_json::to_string(memos) {
+        Ok(text) => text,
+        Err(e) => return log::warn!("could not encode the memos: {e}"),
+    };
+    if read(MEMOS).as_deref() == Some(text.as_str()) {
+        return;
+    }
+    if let Err(e) = write_private(MEMOS, &text) {
+        log::warn!("could not save the memos: {e}");
+    }
 }
 
 fn unit_id(unit: Unit) -> &'static str {

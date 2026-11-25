@@ -46,6 +46,7 @@ freya-hypereffect = "0.2.1"
 freya-cop = "0.2.0"
 iroh = "1.0.3"
 hypereffect = "0.7.0"
+base64 = "0.22"
 cassis-core = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2" }
 cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", features = ["arkade"] }
 cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", default-features = false, features = ["arkade"] }
@@ -77,3 +78,7 @@ path = "src/main.rs"
 
 [dev-dependencies]
 rqrr = { version = "0.11", default-features = false }
+
+[patch.crates-io]
+# For `CopSession::metadata`, until a freya-cop release has it.
+freya-cop = { path = "../freya-cop" }

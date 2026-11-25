@@ -1,15 +1,26 @@
 //! What the wallet keeps of Cassis besides the node's own database: the payments as the history
-//! shows them, and the order flows it opened. Both live in `caskade.json` next to the node's
-//! database.
+//! shows them, the order flows it opened and the COP URIs it can start flows from. They live in
+//! `caskade.json` next to the node's database; the last screen of each flow has a file of its own
+//! in `orders/`, as it changes much more often.
 
-use std::sync::Mutex;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Mutex,
+};
 
+use bitcoin::hashes::{Hash, sha256};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::storage;
 
-/// How many order flows are kept to be reopened.
+/// How many of the latest transactions of the history, Ark and Cassis alike, keep the order flows
+/// they were paid in.
+pub const KEPT_TRANSACTIONS: usize = 500;
+/// How many of the other order flows are kept to be reopened.
 const MAX_ORDERS: usize = 20;
+/// How many COP URIs are kept to start flows from.
+const MAX_URIS: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
@@ -104,18 +115,53 @@ pub struct Order {
     pub single_use: bool,
 }
 
+/// A COP URI new flows can be started from: its server sent metadata and did not say the URI
+/// starts one flow only. What it said of itself is the first metadata it sent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KnownUri {
+    pub uri: String,
+    /// What the user named it, over what the server calls itself.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The user took it off the list. Opening it again puts it back.
+    #[serde(default)]
+    pub hidden: bool,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    /// The URL of its icon, as the server gave it.
+    pub icon: Option<String>,
+    pub last_opened: u64,
+}
+
+/// The last screen of an order flow, to show when its server no longer has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// The resolved element tree, as hypereffect serializes it.
+    pub tree: Value,
+    /// The signals the controls of the tree show, by path.
+    pub values: BTreeMap<String, Value>,
+    pub taken_at: u64,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Contents {
     #[serde(default)]
     payments: Vec<Payment>,
     #[serde(default)]
     orders: Vec<Order>,
+    #[serde(default)]
+    uris: Vec<KnownUri>,
 }
 
 pub struct Store {
     /// The file, relative to the data directory.
     file: String,
+    /// Where the snapshots are, relative to the data directory.
+    snapshots: String,
     contents: Mutex<Contents>,
+    /// The order flows of the latest [`KEPT_TRANSACTIONS`] transactions, once the history was
+    /// read. Until then the flows of all payments are.
+    recent: Mutex<Option<HashSet<String>>>,
 }
 
 impl Store {
@@ -129,9 +175,15 @@ impl Store {
                 }
             })
             .unwrap_or_default();
+        let snapshots = match file.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/orders"),
+            None => "orders".to_string(),
+        };
         Self {
             file,
+            snapshots,
             contents: Mutex::new(contents),
+            recent: Mutex::new(None),
         }
     }
 
@@ -206,12 +258,229 @@ impl Store {
             .cloned()
     }
 
+    /// Keeps `order`, and prunes the flows (see [`Store::prune_orders`]).
     pub fn remember_order(&self, order: Order) {
-        self.change(|c| {
+        self.prune_orders(|c| {
             c.orders.retain(|o| o.session != order.session);
             c.orders.push(order);
-            c.orders.sort_by_key(|o| std::cmp::Reverse(o.last_opened));
-            c.orders.truncate(MAX_ORDERS);
         });
+    }
+
+    /// Notes which order flows the latest [`KEPT_TRANSACTIONS`] transactions were paid in, and
+    /// drops the others but the [`MAX_ORDERS`] last opened.
+    pub fn keep_orders_of(&self, sessions: HashSet<String>) {
+        {
+            let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            if recent.as_ref() == Some(&sessions) {
+                return;
+            }
+            *recent = Some(sessions);
+        }
+        self.prune_orders(|_| {});
+    }
+
+    /// Edits the orders, then keeps those the latest transactions were paid in, and of the
+    /// others the [`MAX_ORDERS`] last opened. The last screens of the flows dropped go too.
+    fn prune_orders(&self, edit: impl FnOnce(&mut Contents)) {
+        let recent = self
+            .recent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut dropped = Vec::new();
+        self.change(|c| {
+            edit(c);
+            c.orders.sort_by_key(|o| std::cmp::Reverse(o.last_opened));
+            let mut others = 0;
+            let payments = &c.payments;
+            c.orders.retain(|o| {
+                let kept = match &recent {
+                    Some(recent) => recent.contains(&o.session),
+                    None => payments
+                        .iter()
+                        .any(|p| p.cop_session.as_deref() == Some(&o.session)),
+                };
+                others += usize::from(!kept);
+                let keep = kept || others <= MAX_ORDERS;
+                if !keep {
+                    dropped.push(o.session.clone());
+                }
+                keep
+            });
+        });
+        for session in dropped {
+            if let Err(e) = storage::remove(&self.snapshot_file(&session)) {
+                log::warn!("could not remove the last screen of an order: {e}");
+            }
+        }
+    }
+
+    /// The URIs to start flows from, in the order the user put them in.
+    pub fn known_uris(&self) -> Vec<KnownUri> {
+        self.lock()
+            .uris
+            .iter()
+            .filter(|u| !u.hidden)
+            .cloned()
+            .collect()
+    }
+
+    /// Notes that a flow was started from `uri`. What the server said of itself is kept from the
+    /// first time; a new URI goes on top.
+    pub fn learn_uri(&self, uri: KnownUri) {
+        self.change(|c| learn(&mut c.uris, uri));
+    }
+
+    pub fn forget_uri(&self, uri: &str) {
+        if self.lock().uris.iter().any(|u| u.uri == uri) {
+            self.change(|c| c.uris.retain(|u| u.uri != uri));
+        }
+    }
+
+    /// Names `uri` as the user wants it, or as the server does again with `None`.
+    pub fn rename_uri(&self, uri: &str, label: Option<String>) {
+        self.change(|c| {
+            if let Some(known) = c.uris.iter_mut().find(|u| u.uri == uri) {
+                known.label = label;
+            }
+        });
+    }
+
+    pub fn hide_uri(&self, uri: &str) {
+        self.change(|c| {
+            if let Some(known) = c.uris.iter_mut().find(|u| u.uri == uri) {
+                known.hidden = true;
+            }
+        });
+    }
+
+    /// Puts `uri` where `before` is among the shown ones, or last with `None`.
+    pub fn move_uri(&self, uri: &str, before: Option<&str>) {
+        self.change(|c| move_before(&mut c.uris, uri, before));
+    }
+
+    /// The file of a flow's snapshot: named by a hash of its session, which comes from the
+    /// server's URI and is no file name.
+    fn snapshot_file(&self, session: &str) -> String {
+        let hash = sha256::Hash::hash(session.as_bytes()).to_string();
+        format!("{}/{}.json", self.snapshots, &hash[..32])
+    }
+
+    pub fn snapshot(&self, session: &str) -> Option<Snapshot> {
+        let text = storage::read(&self.snapshot_file(session))?;
+        serde_json::from_str(&text)
+            .inspect_err(|e| log::warn!("could not read the last screen of an order: {e}"))
+            .ok()
+    }
+
+    pub fn save_snapshot(&self, session: &str, snapshot: &Snapshot) {
+        let result = serde_json::to_string(snapshot)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                storage::write_private(&self.snapshot_file(session), &text)
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(e) = result {
+            log::warn!("could not save the last screen of an order: {e}");
+        }
+    }
+}
+
+fn learn(uris: &mut Vec<KnownUri>, uri: KnownUri) {
+    match uris.iter_mut().find(|u| u.uri == uri.uri) {
+        Some(known) => {
+            known.last_opened = uri.last_opened;
+            known.hidden = false;
+        }
+        None => uris.insert(0, uri),
+    }
+    // Past the limit, the hidden ones go first, then those opened longest ago.
+    while uris.len() > MAX_URIS {
+        let oldest = uris
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, u)| (!u.hidden, u.last_opened))
+            .map(|(i, _)| i);
+        if let Some(i) = oldest {
+            uris.remove(i);
+        }
+    }
+}
+
+fn move_before(uris: &mut Vec<KnownUri>, uri: &str, before: Option<&str>) {
+    if before == Some(uri) {
+        return;
+    }
+    let Some(from) = uris.iter().position(|u| u.uri == uri) else {
+        return;
+    };
+    let moved = uris.remove(from);
+    let to = before
+        .and_then(|b| uris.iter().position(|u| u.uri == b))
+        .unwrap_or(uris.len());
+    uris.insert(to, moved);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(uri: &str, last_opened: u64) -> KnownUri {
+        KnownUri {
+            uri: uri.into(),
+            label: None,
+            hidden: false,
+            name: None,
+            description: None,
+            icon: None,
+            last_opened,
+        }
+    }
+
+    fn uris(list: &[KnownUri]) -> Vec<&str> {
+        list.iter().map(|u| u.uri.as_str()).collect()
+    }
+
+    #[test]
+    fn new_uris_go_on_top_and_known_ones_stay_put() {
+        let mut list = vec![known("a", 1), known("b", 2)];
+        learn(&mut list, known("c", 3));
+        assert_eq!(uris(&list), ["c", "a", "b"]);
+
+        list[1].hidden = true;
+        learn(&mut list, known("a", 4));
+        assert_eq!(uris(&list), ["c", "a", "b"]);
+        assert_eq!(list[1].last_opened, 4);
+        assert!(!list[1].hidden, "opening it again shows it again");
+    }
+
+    #[test]
+    fn hidden_uris_go_first_past_the_limit() {
+        let mut list: Vec<_> = (0..MAX_URIS as u64)
+            .map(|i| known(&i.to_string(), 100 + i))
+            .collect();
+        list[30].hidden = true;
+        learn(&mut list, known("new", 1000));
+        assert_eq!(list.len(), MAX_URIS);
+        assert!(!list.iter().any(|u| u.uri == "30"));
+
+        learn(&mut list, known("newer", 1001));
+        assert!(
+            !list.iter().any(|u| u.uri == "0"),
+            "then the one opened longest ago"
+        );
+    }
+
+    #[test]
+    fn moves_before_another_or_last() {
+        let mut list = vec![known("a", 1), known("b", 2), known("c", 3)];
+        move_before(&mut list, "c", Some("a"));
+        assert_eq!(uris(&list), ["c", "a", "b"]);
+        move_before(&mut list, "c", None);
+        assert_eq!(uris(&list), ["a", "b", "c"]);
+        move_before(&mut list, "a", Some("c"));
+        assert_eq!(uris(&list), ["b", "a", "c"]);
+        move_before(&mut list, "b", Some("b"));
+        assert_eq!(uris(&list), ["b", "a", "c"]);
     }
 }

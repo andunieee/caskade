@@ -1455,6 +1455,7 @@ dependencies = [
  "ark-core",
  "async-io",
  "async-trait",
+ "base64 0.22.1",
  "bip39",
  "bitcoin",
  "cassis-core",
@@ -2964,8 +2965,6 @@ dependencies = [
 [[package]]
 name = "freya-cop"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ecff132d1c3bccda1218ee797027aec4618945313e0290a8470938036c5b662"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",

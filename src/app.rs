@@ -3,7 +3,7 @@ use freya::{icons::lucide, prelude::*, router::*};
 use crate::{
     screens::*,
     state::Settings,
-    ui::{ACCENT, icon, icon_badge, palette},
+    ui::{ACCENT, Memos, icon, icon_badge, palette},
     wallet::{Status, use_wallet_provider},
 };
 
@@ -56,6 +56,9 @@ pub fn app() -> impl IntoElement {
     use_side_effect(move || crate::storage::save_settings(&settings.read()));
     let pending_order = use_state(|| None::<FlowRequest>);
     use_provide_context(move || PendingOrder(pending_order));
+    let memos = use_state(crate::storage::load_memos);
+    use_provide_context(move || Memos(memos));
+    use_side_effect(move || crate::storage::save_memos(&memos.read()));
     let wallet = use_wallet_provider();
 
     if wallet.model.read().status == Status::NoWallet {

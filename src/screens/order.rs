@@ -6,8 +6,12 @@ use freya_cop::{
 };
 
 use crate::{
-    cassis::{Cassis, PaymentNotes, PaymentOffer, store::Order},
+    cassis::{
+        Cassis, PaymentNotes, PaymentOffer,
+        store::{KnownUri, Order, Snapshot},
+    },
     format::*,
+    frozen::{self, FrozenPage},
     skin::CaskadeSkin,
     ui::*,
     wallet::{OpKind, OpState, use_wallet},
@@ -28,11 +32,38 @@ pub fn use_pending_order() -> State<Option<FlowRequest>> {
     use_consume::<PendingOrder>().0
 }
 
-/// What the server says of itself, which arrives after the flow opens.
+/// What the server says of itself in its metadata, which arrives after the flow opens.
 #[derive(Clone, PartialEq)]
 struct About {
     name: Option<String>,
+    description: Option<String>,
+    icon: Option<String>,
     single_use: bool,
+}
+
+/// Keeps the last screen of a flow, for when its server no longer has it.
+struct Saver {
+    session: Rc<RefCell<CopSession>>,
+    /// The tree saved last.
+    saved: Option<hypereffect::Value>,
+    /// The flow was not resumed: what it shows is not its last screen.
+    stopped: bool,
+}
+
+impl Saver {
+    fn save(&mut self, cassis: Option<&Cassis>) {
+        let (Some(cassis), false) = (cassis, self.stopped) else {
+            return;
+        };
+        let session = self.session.borrow();
+        let Some(snapshot) = frozen::take(&*session) else {
+            return;
+        };
+        if self.saved.as_ref() != Some(&snapshot.tree) {
+            cassis.save_snapshot(session.session(), &snapshot);
+            self.saved = Some(snapshot.tree);
+        }
+    }
 }
 
 /// An invoice the server sent that is not paid yet: the payer can come back to it while the flow
@@ -69,6 +100,8 @@ impl Component for OrderScreen {
         let sheet = use_state(|| None::<Sheet>);
         let unpaid = use_state(|| None::<Unpaid>);
         let mut about = use_state(|| None::<About>);
+        // The server no longer has the flow: its last screen, as the wallet saw it.
+        let lost = use_state(|| None::<Snapshot>);
         let skin = use_hook(CaskadeSkin::shared);
 
         // The session lives as long as this screen: leaving it ends the flow.
@@ -81,35 +114,65 @@ impl Component for OrderScreen {
             }
             Some(Rc::new(RefCell::new(session)))
         });
-
-        // The server's name and mode come with its metadata, after the page has started: keep
-        // what the flow is remembered by up to date with them.
-        use_future({
+        let saver = use_hook({
             let session = session.clone();
             move || {
-                let session = session.clone();
+                session.map(|session| {
+                    Rc::new(RefCell::new(Saver {
+                        session,
+                        saved: None,
+                        stopped: false,
+                    }))
+                })
+            }
+        });
+        use_drop({
+            let saver = saver.clone();
+            move || {
+                if let Some(saver) = saver {
+                    saver.borrow_mut().save(wallet.peek_cassis().as_ref());
+                }
+            }
+        });
+
+        // The server's name and mode come with its metadata, after the page has started: keep
+        // what the flow and its URI are remembered by up to date with them, and the last screen
+        // saved.
+        use_future({
+            let (session, saver) = (session.clone(), saver.clone());
+            move || {
+                let (session, saver) = (session.clone(), saver.clone());
                 async move {
-                    let Some(session) = session else { return };
+                    let (Some(session), Some(saver)) = (session, saver) else {
+                        return;
+                    };
                     loop {
                         let now = {
                             let mut s = session.borrow_mut();
-                            About {
-                                name: s.name(),
+                            s.metadata().map(|m| About {
+                                name: m.name,
+                                description: m.description,
+                                icon: m.icon,
                                 single_use: s.mode() == Mode::SingleUse,
-                            }
+                            })
                         };
-                        if about.peek().as_ref() != Some(&now) {
-                            if let Some(cassis) = wallet.peek_cassis() {
-                                remember(&cassis, &session.borrow(), Some(&now));
+                        let cassis = wallet.peek_cassis();
+                        if let Some(now) = now
+                            && about.peek().as_ref() != Some(&now)
+                        {
+                            if let Some(cassis) = &cassis {
+                                remember(cassis, &session.borrow(), Some(&now));
+                                learn(cassis, &session.borrow(), &now);
                             }
                             about.set(Some(now));
                         }
+                        saver.borrow_mut().save(cassis.as_ref());
                         async_io::Timer::after(Duration::from_millis(500)).await;
                     }
                 }
             }
         });
-        let Some(session) = session else {
+        let (Some(session), Some(saver)) = (session, saver) else {
             return rect()
                 .expanded()
                 .child(page_header("Order", true))
@@ -128,6 +191,22 @@ impl Component for OrderScreen {
                 if let Some(cassis) = &cassis {
                     remember(cassis, &session.borrow(), about.peek().as_ref());
                 }
+                let mut saver = saver.borrow_mut();
+                if event.close_reason() == Some(SESSION_NOT_FOUND) {
+                    saver.stopped = true;
+                    let snapshot = cassis
+                        .as_ref()
+                        .and_then(|c| c.snapshot(session.borrow().session()));
+                    if let Some(snapshot) = snapshot {
+                        let (mut lost, mut unpaid) = (lost, unpaid);
+                        unpaid.set(None);
+                        lost.set(Some(snapshot));
+                        return;
+                    }
+                } else if matches!(event, CopEvent::Closed(_)) {
+                    saver.save(cassis.as_ref());
+                }
+                drop(saver);
                 handle_event(cassis, sheet, unpaid, event);
             }
         };
@@ -142,6 +221,27 @@ impl Component for OrderScreen {
             (name, s.uri().endpoint.clone(), s.uri().relay.is_some())
         };
         let colors = palette();
+        let page = match lost.read().clone() {
+            Some(snapshot) => rect()
+                .width(Size::fill())
+                .spacing(14.)
+                .child(banner(
+                    format!(
+                        "They don't have your order anymore. This was the last screen you saw in \
+                         it, {}.",
+                        format_relative(snapshot.taken_at as i64)
+                    ),
+                    NEGATIVE,
+                ))
+                .child(FrozenPage {
+                    snapshot,
+                    skin: skin.clone(),
+                })
+                .into_element(),
+            None => CopView::new(session.clone(), on_event)
+                .skin(skin)
+                .into_element(),
+        };
 
         rect()
             .expanded()
@@ -178,7 +278,7 @@ impl Component for OrderScreen {
                                             )),
                                     ),
                             )
-                            .child(CopView::new(session.clone(), on_event).skin(skin)),
+                            .child(page),
                     ),
             )
             .maybe_child(
@@ -220,6 +320,25 @@ fn remember(cassis: &Cassis, session: &CopSession, about: Option<&About>) {
         name,
         last_opened: jiff::Timestamp::now().as_second() as u64,
         single_use,
+    });
+}
+
+/// Keep the URI a flow was started from, to start new ones from, unless its server says it starts
+/// one flow only.
+fn learn(cassis: &Cassis, session: &CopSession, about: &About) {
+    let uri = session.uri().to_string();
+    if about.single_use {
+        cassis.forget_uri(&uri);
+        return;
+    }
+    cassis.learn_uri(KnownUri {
+        uri,
+        label: None,
+        hidden: false,
+        name: about.name.clone(),
+        description: about.description.clone(),
+        icon: about.icon.clone(),
+        last_opened: jiff::Timestamp::now().as_second() as u64,
     });
 }
 

@@ -17,6 +17,14 @@ pub fn use_settings() -> State<Settings> {
     use_consume::<State<Settings>>()
 }
 
+/// The user's notes on transactions, by history id.
+#[derive(Clone, Copy)]
+pub struct Memos(pub State<std::collections::BTreeMap<String, String>>);
+
+pub fn use_memos() -> State<std::collections::BTreeMap<String, String>> {
+    use_consume::<Memos>().0
+}
+
 pub fn icon(bytes: Bytes, size: f32, color: Color) -> SvgViewer {
     SvgViewer::new(bytes)
         .stroke(color)

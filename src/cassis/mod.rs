@@ -28,7 +28,7 @@ use crate::ark::{Backend, HistoryEntry, TxKind, on_runtime};
 use htlc::ArkHtlcs;
 use portal::Portal;
 pub use portal::{LinkInvoice, ReceiveLink};
-use store::{Direction, Order, Payment, PaymentStatus, RouteHop, Store};
+use store::{Direction, KnownUri, Order, Payment, PaymentStatus, RouteHop, Snapshot, Store};
 
 /// The nostr relays routes are read from, until the user picks their own.
 pub const DEFAULT_RELAYS: &[&str] = &[
@@ -308,6 +308,39 @@ impl Cassis {
         self.0.store.remember_order(order);
     }
 
+    pub fn known_uris(&self) -> Vec<KnownUri> {
+        self.0.store.known_uris()
+    }
+
+    pub fn learn_uri(&self, uri: KnownUri) {
+        self.0.store.learn_uri(uri);
+    }
+
+    pub fn forget_uri(&self, uri: &str) {
+        self.0.store.forget_uri(uri);
+    }
+
+    pub fn rename_uri(&self, uri: &str, label: Option<String>) {
+        self.0.store.rename_uri(uri, label);
+    }
+
+    pub fn hide_uri(&self, uri: &str) {
+        self.0.store.hide_uri(uri);
+    }
+
+    pub fn move_uri(&self, uri: &str, before: Option<&str>) {
+        self.0.store.move_uri(uri, before);
+    }
+
+    /// The last screen of the order flow `session`, if it showed one.
+    pub fn snapshot(&self, session: &str) -> Option<Snapshot> {
+        self.0.store.snapshot(session)
+    }
+
+    pub fn save_snapshot(&self, session: &str, snapshot: &Snapshot) {
+        self.0.store.save_snapshot(session, snapshot);
+    }
+
     /// The sent payments whose HTLCs are locked, and neither claimed nor taken back yet.
     pub fn pending_htlcs(&self) -> Vec<Payment> {
         let mut pending: Vec<_> = self
@@ -551,6 +584,13 @@ impl Cassis {
         })
         .await;
         annotate(history, &payments);
+        let sessions = history
+            .iter()
+            .take(store::KEPT_TRANSACTIONS)
+            .filter_map(|e| e.cassis.as_ref()?.cop_session.clone())
+            .collect();
+        let cassis = self.clone();
+        on_runtime(async move { cassis.0.store.keep_orders_of(sessions) }).await;
     }
 
     fn reconcile(&self) {
