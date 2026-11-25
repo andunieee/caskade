@@ -1411,18 +1411,6 @@ fn btc_amount_text(amount_sat: u64) -> String {
     btc.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// Builds a BIP21 URI that any Bitcoin wallet can pay onchain and Ark wallets offchain.
-pub fn payment_uri(boarding_address: &str, ark_address: &str, amount_sat: Option<u64>) -> String {
-    let mut uri = format!(
-        "bitcoin:{}?ark={ark_address}",
-        boarding_address.to_uppercase()
-    );
-    if let Some(amount) = amount_sat.filter(|a| *a > 0) {
-        uri.push_str(&format!("&amount={}", btc_amount_text(amount)));
-    }
-    uri
-}
-
 /// Builds a plain onchain BIP21 URI requesting `amount_sat`.
 pub fn onchain_uri(address: &str, amount_sat: u64) -> String {
     format!(
@@ -1665,10 +1653,9 @@ mod tests {
     }
 
     #[test]
-    fn builds_payment_uri() {
-        let uri = payment_uri("tb1qexample", "tark1xyz", Some(150_000));
-        assert_eq!(uri, "bitcoin:TB1QEXAMPLE?ark=tark1xyz&amount=0.0015");
-        assert_eq!(payment_uri("tb1q", "tark1", None), "bitcoin:TB1Q?ark=tark1");
+    fn builds_onchain_uri() {
+        let uri = onchain_uri("tb1qexample", 150_000);
+        assert_eq!(uri, "bitcoin:TB1QEXAMPLE?amount=0.0015");
     }
 
     /// Connects to the build's network with a throwaway wallet.

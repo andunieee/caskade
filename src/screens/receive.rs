@@ -4,9 +4,9 @@ use freya::{icons::lucide, prelude::*};
 use qrcode::{QrCode, render::svg};
 
 use crate::{
-    ark::{onchain_uri, payment_uri},
+    ark::onchain_uri,
     cassis::ReceiveLink,
-    format::{format_amount, parse_amount, shorten},
+    format::{format_amount, parse_amount},
     state::Unit,
     ui::*,
     wallet::use_wallet,
@@ -14,12 +14,10 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    /// A BIP21 link with both addresses: Ark wallets pay offchain, others onchain.
-    Unified,
-    Ark,
-    Deposit,
     /// A `cop://` link to the wallet's payment portal, which hands each payer a Cassis invoice.
     Cassis,
+    Ark,
+    Deposit,
 }
 
 fn qr_svg(data: &str) -> Option<Bytes> {
@@ -42,8 +40,9 @@ impl Component for ReceiveScreen {
         let settings = use_settings();
         let fiat = use_fiat();
         let unit = settings.read().unit;
-        let mut kind = use_state(|| Kind::Unified);
+        let mut kind = use_state(|| Kind::Cassis);
         let amount_text = use_state(String::new);
+        let memo = use_state(String::new);
         let snapshot = wallet.snapshot();
         let colors = palette();
 
@@ -56,10 +55,6 @@ impl Component for ReceiveScreen {
 
         let (address, hint) = match (kind(), &snapshot) {
             (_, None) => (None, "Waiting for the wallet to connect…"),
-            (Kind::Unified, Some(s)) => (
-                Some(payment_uri(&s.boarding_address, &s.ark_address, amount_sat)),
-                "Works with any wallet: Ark wallets pay instantly offchain, other Bitcoin wallets pay onchain.",
-            ),
             (Kind::Ark, Some(s)) => (
                 Some(s.ark_address.clone()),
                 "Share this address to receive offchain payments from any Ark wallet. A bare address carries no amount.",
@@ -81,7 +76,7 @@ impl Component for ReceiveScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Receive", false))
+            .child(page_header("Request", false))
             .child(
                 rect()
                     .width(Size::fill())
@@ -93,9 +88,9 @@ impl Component for ReceiveScreen {
                             .child(
                                 ButtonSegment::new()
                                     .cursor(CursorIcon::Pointer)
-                                    .selected(kind() == Kind::Unified)
-                                    .on_press(move |_| kind.set(Kind::Unified))
-                                    .child("Any wallet"),
+                                    .selected(kind() == Kind::Cassis)
+                                    .on_press(move |_| kind.set(Kind::Cassis))
+                                    .child("Cassis"),
                             )
                             .child(
                                 ButtonSegment::new()
@@ -110,16 +105,16 @@ impl Component for ReceiveScreen {
                                     .selected(kind() == Kind::Deposit)
                                     .on_press(move |_| kind.set(Kind::Deposit))
                                     .child("Onchain"),
-                            )
-                            .child(
-                                ButtonSegment::new()
-                                    .cursor(CursorIcon::Pointer)
-                                    .selected(kind() == Kind::Cassis)
-                                    .on_press(move |_| kind.set(Kind::Cassis))
-                                    .child("Cassis"),
                             ),
                     )
                     .map(address, |el, address| el.child(AddressView { address }))
+                    .maybe_child((kind() == Kind::Cassis && snapshot.is_some()).then(|| {
+                        CassisLink {
+                            amount_sat,
+                            memo: memo.read().trim().to_string(),
+                            valid: amount_error.is_none(),
+                        }
+                    }))
                     .maybe_child(accepts_amount.then(|| {
                         rect()
                             .width(Size::fill())
@@ -157,11 +152,10 @@ impl Component for ReceiveScreen {
                                     })),
                             )
                     }))
-                    .maybe_child((kind() == Kind::Cassis && snapshot.is_some()).then(|| {
-                        CassisLink {
-                            amount_sat,
-                            valid: amount_error.is_none(),
-                        }
+                    .maybe_child((kind() == Kind::Cassis).then(|| {
+                        Input::new(memo)
+                            .width(Size::fill())
+                            .placeholder("What it is for (optional)")
                     }))
                     .child(
                         paragraph()
@@ -175,19 +169,12 @@ impl Component for ReceiveScreen {
     }
 }
 
-#[derive(Clone, PartialEq)]
-enum Stage {
-    Asking,
-    /// The link, and the amount it asks for: `None` if the payer chooses it.
-    Waiting(ReceiveLink, Option<u64>),
-    Done(u64),
-    Failed(String),
-}
-
-/// A link to the payment portal for the amount typed above, or for what the payer chooses.
+/// A link to the payment portal for the amount typed, or for what the payer chooses with none,
+/// made again whenever the amount or the note change.
 #[derive(PartialEq)]
 struct CassisLink {
     amount_sat: Option<u64>,
+    memo: String,
     valid: bool,
 }
 
@@ -196,12 +183,66 @@ impl Component for CassisLink {
         let wallet = use_wallet();
         let unit = use_settings().read().unit;
         let colors = palette();
-        let memo = use_state(String::new);
-        let mut stage = use_state(|| Stage::Asking);
-        let mut busy = use_state(|| false);
-        let amount_sat = self.amount_sat;
+        let mut link = use_state(|| None::<ReceiveLink>);
+        let mut error = use_state(|| None::<String>);
+        let mut received = use_state(|| None::<u64>);
+        // Counts the links made: a link that is no longer the latest stops waiting.
+        let mut made = use_state(|| 0u64);
+        // Bumped for a new link after a payment.
+        let mut again = use_state(|| 0u64);
+        let cassis = wallet.cassis();
+        let on_cassis = cassis.is_some();
 
-        let Some(cassis) = wallet.cassis() else {
+        let wanted = (
+            self.amount_sat,
+            self.memo.clone(),
+            self.valid,
+            on_cassis,
+            again(),
+        );
+        use_side_effect_with_deps(&wanted, move |(amount_sat, memo, valid, _, _)| {
+            let (amount_sat, memo, valid) = (*amount_sat, memo.clone(), *valid);
+            let this = *made.peek() + 1;
+            made.set(this);
+            link.set(None);
+            received.set(None);
+            let Some(cassis) = wallet.peek_cassis().filter(|_| valid) else {
+                return;
+            };
+            spawn(async move {
+                let note = (!memo.is_empty()).then_some(memo);
+                let made_link = cassis.receive_link(amount_sat, note).await;
+                if *made.peek() != this {
+                    return;
+                }
+                let made_link = match made_link {
+                    Ok(made_link) => made_link,
+                    Err(e) => return error.set(Some(e)),
+                };
+                error.set(None);
+                let request = made_link.request.clone();
+                link.set(Some(made_link));
+                // Each payer who opens the link gets an invoice of their own: the first one
+                // paid is what was received.
+                loop {
+                    async_io::Timer::after(Duration::from_secs(2)).await;
+                    if *made.peek() != this {
+                        return;
+                    }
+                    let paid = cassis
+                        .link_invoices(&request)
+                        .into_iter()
+                        .find(|invoice| cassis.is_settled(&invoice.payment_hash));
+                    if let Some(invoice) = paid {
+                        received.set(Some(invoice.amount_sat));
+                        wallet.refresh().await;
+                        return;
+                    }
+                }
+            });
+        });
+
+        if !on_cassis {
             return rect()
                 .width(Size::fill())
                 .child(banner(
@@ -209,108 +250,9 @@ impl Component for CassisLink {
                     NEGATIVE,
                 ))
                 .into_element();
-        };
-
-        let create = move |_| {
-            if busy() {
-                return;
-            }
-            busy.set(true);
-            let cassis = cassis.clone();
-            let note = memo.read().trim().to_owned();
-            let note = (!note.is_empty()).then_some(note);
-            spawn(async move {
-                match cassis.receive_link(amount_sat, note).await {
-                    Ok(link) => {
-                        let request = link.request.clone();
-                        stage.set(Stage::Waiting(link, amount_sat));
-                        busy.set(false);
-                        // Each payer who opens the link gets an invoice of their own: the first
-                        // one paid is what was received.
-                        loop {
-                            async_io::Timer::after(Duration::from_secs(2)).await;
-                            if !matches!(*stage.peek(), Stage::Waiting(..)) {
-                                return;
-                            }
-                            let paid = cassis
-                                .link_invoices(&request)
-                                .into_iter()
-                                .find(|invoice| cassis.is_settled(&invoice.payment_hash));
-                            if let Some(invoice) = paid {
-                                stage.set(Stage::Done(invoice.amount_sat));
-                                wallet.refresh().await;
-                                return;
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        stage.set(Stage::Failed(e));
-                        busy.set(false);
-                    }
-                }
-            });
-        };
-
-        let button = |text: &'static str| {
-            Button::new()
-                .cursor(CursorIcon::Pointer)
-                .expanded()
-                .width(Size::fill())
-                .child(text)
-        };
-
-        match stage.read().clone() {
-            Stage::Asking => rect()
-                .width(Size::fill())
-                .spacing(12.)
-                .child(
-                    Input::new(memo)
-                        .width(Size::fill())
-                        .placeholder("What it is for (optional)"),
-                )
-                .child(
-                    button(if busy() {
-                        "Making the link…"
-                    } else if amount_sat.is_some() {
-                        "Create link"
-                    } else {
-                        "Create link, payer chooses the amount"
-                    })
-                    .filled()
-                    .enabled(self.valid && !busy())
-                    .on_press(create),
-                )
-                .into_element(),
-            Stage::Waiting(link, sats) => {
-                rect()
-                    .width(Size::fill())
-                    .spacing(16.)
-                    .cross_align(Alignment::center())
-                    .child(label().font_size(24.).font_weight(FontWeight::BOLD).text(
-                        sats.map_or("Any amount".to_string(), |a| format_amount(a as i64, unit)),
-                    ))
-                    .child(AddressView { address: link.uri })
-                    .child(
-                        rect()
-                            .horizontal()
-                            .spacing(8.)
-                            .cross_align(Alignment::center())
-                            .child(CircularLoader::new().size(18.))
-                            .child(
-                                label()
-                                    .font_size(13.)
-                                    .color(colors.text_secondary)
-                                    .text("Waiting for a payment"),
-                            ),
-                    )
-                    .child(
-                        button("New link")
-                            .flat()
-                            .on_press(move |_| stage.set(Stage::Asking)),
-                    )
-                    .into_element()
-            }
-            Stage::Done(received) => rect()
+        }
+        if let Some(received) = received() {
+            return rect()
                 .width(Size::fill())
                 .padding((12., 0.))
                 .spacing(14.)
@@ -328,22 +270,60 @@ impl Component for CassisLink {
                         .text(format!("Received {}", format_amount(received as i64, unit))),
                 )
                 .child(
-                    button("Done")
+                    Button::new()
+                        .cursor(CursorIcon::Pointer)
+                        .expanded()
+                        .width(Size::fill())
                         .filled()
-                        .on_press(move |_| stage.set(Stage::Asking)),
+                        .on_press(move |_| *again.write() += 1)
+                        .child("New request"),
                 )
-                .into_element(),
-            Stage::Failed(error) => rect()
-                .width(Size::fill())
-                .spacing(12.)
-                .child(banner(error, NEGATIVE))
-                .child(
-                    button("Try again")
-                        .outline()
-                        .on_press(move |_| stage.set(Stage::Asking)),
-                )
-                .into_element(),
+                .into_element();
         }
+        if let Some(e) = error.read().clone() {
+            return rect()
+                .width(Size::fill())
+                .child(banner(e, NEGATIVE))
+                .into_element();
+        }
+
+        rect()
+            .width(Size::fill())
+            .spacing(16.)
+            .cross_align(Alignment::center())
+            .child(
+                label().font_size(24.).font_weight(FontWeight::BOLD).text(
+                    self.amount_sat
+                        .map_or("Payer chooses the amount".to_string(), |a| {
+                            format_amount(a as i64, unit)
+                        }),
+                ),
+            )
+            .child(match link.read().clone() {
+                Some(link) => AddressView { address: link.uri }.into_element(),
+                None => rect()
+                    .width(Size::px(288.))
+                    .height(Size::px(288.))
+                    .corner_radius(24.)
+                    .background(colors.surface_secondary)
+                    .center()
+                    .child(CircularLoader::new().size(28.))
+                    .into_element(),
+            })
+            .maybe_child(link.read().is_some().then(|| {
+                rect()
+                    .horizontal()
+                    .spacing(8.)
+                    .cross_align(Alignment::center())
+                    .child(CircularLoader::new().size(18.))
+                    .child(
+                        label()
+                            .font_size(13.)
+                            .color(colors.text_secondary)
+                            .text("Waiting for a payment"),
+                    )
+            }))
+            .into_element()
     }
 }
 
@@ -395,11 +375,11 @@ impl Component for AddressView {
                         copied.set(true);
                     })
                     .child(
-                        label()
+                        paragraph()
                             .width(Size::flex(1.))
                             .font_size(13.)
-                            .max_lines(1)
-                            .text(shorten(&self.address, 16, 10)),
+                            .font_family("monospace")
+                            .span(self.address.clone()),
                     )
                     .child(icon(
                         if copied() {
@@ -410,14 +390,6 @@ impl Component for AddressView {
                         18.,
                         if copied() { POSITIVE } else { ACCENT },
                     )),
-            )
-            .child(
-                SelectableText::new()
-                    .width(Size::fill())
-                    .font_size(12.)
-                    .font_family("monospace")
-                    .color(colors.text_secondary)
-                    .span(self.address.clone()),
             )
     }
 }

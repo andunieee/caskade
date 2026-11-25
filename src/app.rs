@@ -107,32 +107,32 @@ impl Component for Shell {
         let width = Platform::get().current_window().root_size.read().width;
         let wide = width >= SIDEBAR_BREAKPOINT;
 
+        // The page keeps its place in the tree in both layouts: moving it would mount it anew
+        // when the window crosses the breakpoint, and an open order would be lost.
         let content = rect()
-            .width(Size::flex(1.))
-            .height(Size::fill())
+            .width(if wide { Size::flex(1.) } else { Size::fill() })
+            .height(if wide { Size::fill() } else { Size::flex(1.) })
             .child(Outlet::<Route>::new());
 
-        let shell = rect()
+        rect()
             .native_router()
             .expanded()
+            .direction(if wide {
+                Direction::Horizontal
+            } else {
+                Direction::Vertical
+            })
             .content(Content::flex())
             .theme_background()
             .theme_color()
-            .padding((insets.top, insets.right, insets.bottom, insets.left));
-
-        if wide {
-            shell.horizontal().child(sidebar(colors)).child(content)
-        } else {
-            shell
-                .child(
-                    rect()
-                        .width(Size::fill())
-                        .height(Size::flex(1.))
-                        .content(Content::flex())
-                        .child(content),
-                )
-                .child(bottom_nav(colors))
-        }
+            .padding((insets.top, insets.right, insets.bottom, insets.left))
+            .child(if wide {
+                sidebar(colors.clone())
+            } else {
+                rect()
+            })
+            .child(content)
+            .child(if wide { rect() } else { bottom_nav(colors) })
     }
 }
 
@@ -173,7 +173,7 @@ fn sidebar(colors: ColorsSheet) -> Rect {
         .child(NavTab::sidebar(Route::Send, "Pay", lucide::scan_line))
         .child(NavTab::sidebar(
             Route::Receive,
-            "Receive",
+            "Request",
             lucide::arrow_down_left,
         ))
         .child(NavTab::sidebar(Route::Internals, "Internals", lucide::cpu))
@@ -205,7 +205,7 @@ fn bottom_nav(colors: ColorsSheet) -> Rect {
         .child(NavTab::new(Route::Send, "Pay", lucide::scan_line))
         .child(NavTab::new(
             Route::Receive,
-            "Receive",
+            "Request",
             lucide::arrow_down_left,
         ))
         .child(NavTab::new(Route::Internals, "Internals", lucide::cpu))
