@@ -9,6 +9,7 @@ use crate::{
         store::{Direction, Order, PaymentStatus},
     },
     format::*,
+    icons::server_icon,
     screens::{FlowRequest, use_pending_order},
     state::{Network, Unit},
     ui::*,
@@ -339,22 +340,53 @@ fn route_details(c: &CassisInfo) -> Rect {
 
 /// The order flow the payment was made in, to reopen it.
 fn order_details(order: Order, mut pending_order: State<Option<FlowRequest>>) -> Rect {
+    let colors = palette();
     let uri = CopUri::parse(&order.uri).ok();
     let title = order
         .name
         .clone()
         .or_else(|| uri.as_ref().map(|u| shorten(&u.endpoint, 8, 8)))
         .unwrap_or_else(|| shorten(&order.uri, 12, 8));
+    let head = rect()
+        .horizontal()
+        .width(Size::fill())
+        .padding((10., 0.))
+        .spacing(12.)
+        .cross_align(Alignment::center())
+        .child(server_icon(order.icon.as_deref(), 40.))
+        .child(
+            rect()
+                .width(Size::flex(1.))
+                .spacing(2.)
+                .child(
+                    label()
+                        .font_weight(FontWeight::BOLD)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(title),
+                )
+                .maybe_child(order.description.clone().map(|description| {
+                    label()
+                        .font_size(12.)
+                        .color(colors.text_secondary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(description)
+                })),
+        );
     rect()
         .width(Size::fill())
         .spacing(8.)
         .child(section(
             "Order",
-            rows(vec![
-                kv_row("Name", title),
-                kv_row("Last opened", format_relative(order.last_opened as i64)),
-                copyable_row("Address", &order.uri),
-            ]),
+            rect()
+                .width(Size::fill())
+                .child(head)
+                .child(divider())
+                .child(rows(vec![
+                    kv_row("Last opened", format_relative(order.last_opened as i64)),
+                    copyable_row("Address", &order.uri),
+                ])),
         ))
         .maybe_child(uri.map(|uri| {
             let session = order.session.clone();

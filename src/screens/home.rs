@@ -5,6 +5,7 @@ use crate::{
     ark::{HistoryEntry, TxKind},
     cassis::store::{Direction, Payment, PaymentStatus},
     format::*,
+    icons::server_icon,
     ui::*,
     wallet::{OpState, Status, use_wallet},
 };
@@ -527,10 +528,35 @@ impl Component for TransactionRow {
     fn render(&self) -> impl IntoElement {
         let settings = use_settings();
         let fiat = use_fiat();
+        let wallet = use_wallet();
         let unit = settings.read().unit;
         let colors = palette();
         let tx = &self.tx;
         let txid = tx.txid.clone();
+
+        // What the wallet knows of the order the payment was made in, to show it by.
+        let cassis = wallet.cassis();
+        let order = tx
+            .cassis
+            .as_ref()
+            .and_then(|c| c.cop_session.as_deref())
+            .and_then(|session| cassis.as_ref()?.order(session));
+        // Orders saved before their metadata was kept fall back to what their URI said.
+        let known = order
+            .as_ref()
+            .and_then(|o| cassis.as_ref()?.known_uri(&o.uri));
+        let order_name = order
+            .as_ref()
+            .and_then(|o| o.name.clone())
+            .or_else(|| known.as_ref().and_then(|u| u.name.clone()));
+        let order_description = order
+            .as_ref()
+            .and_then(|o| o.description.clone())
+            .or_else(|| known.as_ref().and_then(|u| u.description.clone()));
+        let order_icon = order
+            .as_ref()
+            .and_then(|o| o.icon.clone())
+            .or_else(|| known.as_ref().and_then(|u| u.icon.clone()));
 
         let incoming = tx.amount_sat > 0;
         let failed = tx
@@ -539,7 +565,10 @@ impl Component for TransactionRow {
             .is_some_and(|c| !c.refund && c.status == PaymentStatus::Failed);
         let (title, badge_icon, badge_color, network) = match (&tx.cassis, tx.kind) {
             (Some(c), _) => {
-                let who = c.peer.clone().or_else(|| c.description.clone());
+                let who = order_name
+                    .clone()
+                    .or_else(|| c.peer.clone())
+                    .or_else(|| c.description.clone());
                 let (title, badge, color) = if c.refund {
                     ("Refund", lucide::undo_2(), POSITIVE)
                 } else if failed {
@@ -611,12 +640,12 @@ impl Component for TransactionRow {
             .on_press(move |_| {
                 let _ = RouterContext::get().push(Route::Transaction { txid: txid.clone() });
             })
-            .child(icon_badge(
-                badge_icon,
-                40.,
-                badge_color,
-                badge_color.with_a(36),
-            ))
+            .child(match order_icon.as_deref() {
+                Some(icon) => server_icon(Some(icon), 40.),
+                None => {
+                    icon_badge(badge_icon, 40., badge_color, badge_color.with_a(36)).into_element()
+                }
+            })
             .child(
                 rect()
                     .width(Size::flex(1.))
@@ -641,6 +670,14 @@ impl Component for TransactionRow {
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis)
                             .text(memo)
+                    }))
+                    .maybe_child(order_description.map(|description| {
+                        label()
+                            .font_size(12.)
+                            .color(colors.text_secondary)
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis)
+                            .text(description)
                     }))
                     .child(
                         label()

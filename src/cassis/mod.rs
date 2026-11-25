@@ -312,6 +312,11 @@ impl Cassis {
         self.0.store.known_uris()
     }
 
+    /// What the COP URI `uri` said of itself, hidden or not.
+    pub fn known_uri(&self, uri: &str) -> Option<KnownUri> {
+        self.0.store.known_uri(uri)
+    }
+
     pub fn learn_uri(&self, uri: KnownUri) {
         self.0.store.learn_uri(uri);
     }

@@ -331,21 +331,35 @@ fn order_page(name: Option<String>, endpoint: &str, via_relay: bool, page: Eleme
 }
 
 /// Keep the flow in the list of orders, so it can be reopened with the same session. Until the
-/// server has said what it is (`about`), what was known of it before is kept.
+/// server has said what it is (`about`), what was known of it before, or what its URI said, is
+/// kept.
 fn remember(cassis: &Cassis, session: &CopSession, about: Option<&About>) {
     let known = cassis.order(session.session());
+    let uri = session.uri().to_string();
+    let known_uri = cassis.known_uri(&uri);
     let name = about
         .and_then(|a| a.name.clone())
         .or_else(|| known.as_ref().and_then(|o| o.name.clone()))
+        .or_else(|| known_uri.as_ref().and_then(|u| u.name.clone()))
         .or_else(|| session.uri().name().map(str::to_string));
+    let description = about
+        .and_then(|a| a.description.clone())
+        .or_else(|| known.as_ref().and_then(|o| o.description.clone()))
+        .or_else(|| known_uri.as_ref().and_then(|u| u.description.clone()));
+    let icon = about
+        .and_then(|a| a.icon.clone())
+        .or_else(|| known.as_ref().and_then(|o| o.icon.clone()))
+        .or_else(|| known_uri.as_ref().and_then(|u| u.icon.clone()));
     let single_use = match about {
         Some(about) => about.single_use,
         None => known.is_some_and(|o| o.single_use),
     };
     cassis.remember_order(Order {
         session: session.session().to_string(),
-        uri: session.uri().to_string(),
+        uri,
         name,
+        description,
+        icon,
         last_opened: jiff::Timestamp::now().as_second() as u64,
         single_use,
     });

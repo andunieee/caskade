@@ -108,6 +108,12 @@ pub struct Order {
     pub uri: String,
     /// What the server calls itself, else what the URI said.
     pub name: Option<String>,
+    /// What the server says it does.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The URL of its icon, as the server gave it.
+    #[serde(default)]
+    pub icon: Option<String>,
     pub last_opened: u64,
     /// The server said its URI starts one flow only (`single_use`): scanning it again reopens
     /// this one.
@@ -323,6 +329,11 @@ impl Store {
             .filter(|u| !u.hidden)
             .cloned()
             .collect()
+    }
+
+    /// What the URI `uri` said of itself, hidden or not.
+    pub fn known_uri(&self, uri: &str) -> Option<KnownUri> {
+        self.lock().uris.iter().find(|u| u.uri == uri).cloned()
     }
 
     /// Notes that a flow was started from `uri`. What the server said of itself is kept from the
