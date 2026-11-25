@@ -86,6 +86,8 @@ pub enum Route {
         Transaction { txid: String },
         #[route("/receive", ReceiveScreen)]
         Receive,
+        #[route("/activity", ActivityScreen)]
+        Activity,
         #[route("/internals", InternalsScreen)]
         Internals,
         #[route("/settings", SettingsScreen)]
@@ -165,7 +167,13 @@ fn sidebar(colors: ColorsSheet) -> Rect {
                 ),
         )
         .child(NavTab::sidebar(Route::Home, "Wallet", lucide::wallet))
-        .child(NavTab::sidebar(Route::Receive, "Receive", lucide::qr_code))
+        .child(NavTab::sidebar(Route::Send, "Pay", lucide::scan_line))
+        .child(NavTab::sidebar(
+            Route::Receive,
+            "Receive",
+            lucide::arrow_down_left,
+        ))
+        .child(NavTab::sidebar(Route::Activity, "Activity", lucide::list))
         .child(NavTab::sidebar(Route::Internals, "Internals", lucide::cpu))
         .child(NavTab::sidebar(
             Route::Settings,
@@ -192,7 +200,13 @@ fn bottom_nav(colors: ColorsSheet) -> Rect {
                 .alignment(BorderAlignment::Inner),
         )
         .child(NavTab::new(Route::Home, "Wallet", lucide::wallet))
-        .child(NavTab::new(Route::Receive, "Receive", lucide::qr_code))
+        .child(NavTab::new(Route::Send, "Pay", lucide::scan_line))
+        .child(NavTab::new(
+            Route::Receive,
+            "Receive",
+            lucide::arrow_down_left,
+        ))
+        .child(NavTab::new(Route::Activity, "Activity", lucide::list))
         .child(NavTab::new(Route::Internals, "Internals", lucide::cpu))
         .child(NavTab::new(Route::Settings, "Settings", lucide::settings))
 }
@@ -238,10 +252,8 @@ impl Component for NavTab {
         let sidebar = self.style == NavStyle::Sidebar;
 
         let active = match (&self.route, &current) {
-            (
-                Route::Home,
-                Route::Send | Route::Pay { .. } | Route::Order | Route::Transaction { .. },
-            ) => true,
+            (Route::Send, Route::Pay { .. } | Route::Order) => true,
+            (Route::Activity, Route::Transaction { .. }) => true,
             (a, b) => a == b,
         };
         let color = if active {

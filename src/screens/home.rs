@@ -3,11 +3,14 @@ use freya::{icons::lucide, prelude::*, router::RouterContext};
 use crate::{
     app::Route,
     ark::{HistoryEntry, TxKind},
-    cassis::store::{Direction, PaymentStatus},
+    cassis::store::{Direction, Payment, PaymentStatus},
     format::*,
     ui::*,
     wallet::{OpState, Status, use_wallet},
 };
+
+/// How many transactions the home screen shows; the Activity tab has them all.
+const LATEST: usize = 5;
 
 #[derive(PartialEq)]
 pub struct HomeScreen;
@@ -30,6 +33,7 @@ impl Component for HomeScreen {
                     .child(Reminders)
                     .child(BalanceCard)
                     .child(action_row())
+                    .child(LockedHtlcs)
                     .child(
                         rect()
                             .width(Size::fill())
@@ -39,38 +43,167 @@ impl Component for HomeScreen {
                                     .horizontal()
                                     .width(Size::fill())
                                     .content(Content::flex())
+                                    .cross_align(Alignment::center())
                                     .padding((0., 4., 4., 4.))
                                     .child(
                                         label()
                                             .width(Size::flex(1.))
                                             .font_size(18.)
                                             .font_weight(FontWeight::BOLD)
-                                            .text("Transactions"),
+                                            .text("Latest activity"),
                                     )
-                                    .child(
-                                        label()
-                                            .font_size(13.)
-                                            .color(palette().text_secondary)
-                                            .text(format!("{} total", transactions.len())),
-                                    ),
+                                    .maybe(transactions.len() > LATEST, |el| {
+                                        el.child(text_link("See all", || {
+                                            let _ = RouterContext::get().replace(Route::Activity);
+                                        }))
+                                    }),
                             )
-                            .children(
-                                transactions
-                                    .iter()
-                                    .map(|tx| TransactionRow::new(tx.clone()).key(&tx.txid)),
-                            )
-                            .maybe(transactions.is_empty(), |el| {
-                                el.child(
-                                    label()
-                                        .width(Size::fill())
-                                        .text_align(TextAlign::Center)
-                                        .padding((24., 0.))
-                                        .color(palette().text_secondary)
-                                        .text("No transactions yet"),
-                                )
+                            .child(TransactionList {
+                                transactions: transactions.into_iter().take(LATEST).collect(),
                             }),
                     ),
             )
+    }
+}
+
+fn text_link(text: &'static str, mut on_press: impl FnMut() + 'static) -> Label {
+    label()
+        .font_size(13.)
+        .color(ACCENT)
+        .cursor(CursorIcon::Pointer)
+        .on_press(move |_| on_press())
+        .text(text)
+}
+
+/// Every transaction of the history, newest first.
+#[derive(PartialEq)]
+pub struct ActivityScreen;
+
+impl Component for ActivityScreen {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let transactions = wallet.snapshot().map(|s| s.history).unwrap_or_default();
+        ScrollView::new()
+            .width(Size::fill())
+            .height(Size::fill())
+            .child(page_header("Activity", false))
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .padding((0., 16., 24., 16.))
+                    .child(TransactionList { transactions }),
+            )
+    }
+}
+
+#[derive(PartialEq)]
+struct TransactionList {
+    transactions: Vec<HistoryEntry>,
+}
+
+impl Component for TransactionList {
+    fn render(&self) -> impl IntoElement {
+        rect()
+            .width(Size::fill())
+            .children(
+                self.transactions
+                    .iter()
+                    .map(|tx| TransactionRow::new(tx.clone()).key(&tx.txid)),
+            )
+            .maybe(self.transactions.is_empty(), |el| {
+                el.child(
+                    label()
+                        .width(Size::fill())
+                        .text_align(TextAlign::Center)
+                        .padding((24., 0.))
+                        .color(palette().text_secondary)
+                        .text("No transactions yet"),
+                )
+            })
+    }
+}
+
+/// The coins locked in the HTLCs of Cassis payments, until the payee claims them or the wallet
+/// takes them back.
+#[derive(PartialEq)]
+struct LockedHtlcs;
+
+impl Component for LockedHtlcs {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let unit = use_settings().read().unit;
+        let colors = palette();
+        // Read with the snapshot, so the list follows the payments as they settle.
+        let _ = wallet.snapshot();
+        let pending = wallet
+            .cassis()
+            .map(|c| c.pending_htlcs())
+            .unwrap_or_default();
+        if pending.is_empty() {
+            return rect().into_element();
+        }
+        let now = jiff::Timestamp::now().as_second();
+        let row = |payment: &Payment| {
+            let txid = payment.txid.clone().unwrap_or_default();
+            let title = payment
+                .peer
+                .clone()
+                .or_else(|| payment.description.clone())
+                .unwrap_or_else(|| "Cassis payment".to_string());
+            let state = match (payment.status, payment.refund_at) {
+                (PaymentStatus::Failed, Some(at)) if (at as i64) > now => {
+                    format!("Failed, taken back {}", format_relative(at as i64))
+                }
+                (PaymentStatus::Failed, _) => "Failed, being taken back".to_string(),
+                (_, Some(at)) => format!(
+                    "Waiting for the payee, refund opens {}",
+                    format_relative(at as i64)
+                ),
+                (_, None) => "Waiting for the payee".to_string(),
+            };
+            rect()
+                .key(&payment.payment_hash)
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .cross_align(Alignment::center())
+                .spacing(12.)
+                .padding((8., 0.))
+                .cursor(CursorIcon::Pointer)
+                .on_press(move |_| {
+                    let _ = RouterContext::get().push(Route::Transaction { txid: txid.clone() });
+                })
+                .child(icon_badge(lucide::lock(), 36., ACCENT, ACCENT.with_a(36)))
+                .child(
+                    rect()
+                        .width(Size::flex(1.))
+                        .spacing(3.)
+                        .child(
+                            label()
+                                .font_weight(FontWeight::BOLD)
+                                .max_lines(1)
+                                .text_overflow(TextOverflow::Ellipsis)
+                                .text(title),
+                        )
+                        .child(
+                            label()
+                                .font_size(12.)
+                                .color(colors.text_secondary)
+                                .text(state),
+                        ),
+                )
+                .child(
+                    label()
+                        .font_weight(FontWeight::BOLD)
+                        .text(format_amount(payment.locked_sat as i64, unit)),
+                )
+                .into_element()
+        };
+        section(
+            "Locked in Cassis HTLCs",
+            rect().width(Size::fill()).children(pending.iter().map(row)),
+        )
+        .into_element()
     }
 }
 
@@ -162,7 +295,7 @@ struct Reminders;
 impl Component for Reminders {
     fn render(&self) -> impl IntoElement {
         let wallet = use_wallet();
-        let (backed_up, operation, snapshot) = {
+        let (_backed_up, operation, snapshot) = {
             let model = wallet.model.read();
             (
                 model.backed_up,
@@ -171,16 +304,6 @@ impl Component for Reminders {
             )
         };
         let now = jiff::Timestamp::now().as_second();
-
-        let backup = (!backed_up).then(|| {
-            tappable_banner(
-                "Your recovery phrase is not backed up. Tap to write it down now.",
-                NEGATIVE,
-                || {
-                    let _ = RouterContext::get().replace(Route::Settings);
-                },
-            )
-        });
 
         let operation = operation.and_then(|op| {
             let id = op.id;
@@ -236,7 +359,6 @@ impl Component for Reminders {
         rect()
             .width(Size::fill())
             .spacing(10.)
-            .maybe_child(backup)
             .maybe_child(operation)
             .maybe_child(expiry)
             .maybe_child(claimable)
@@ -366,7 +488,7 @@ fn action_row() -> Rect {
         .width(Size::fill())
         .content(Content::flex())
         .spacing(12.)
-        .child(action_button("Send", lucide::arrow_up_right(), Route::Send))
+        .child(action_button("Pay", lucide::scan_line(), Route::Send))
         .child(action_button(
             "Receive",
             lucide::arrow_down_left(),
@@ -386,7 +508,7 @@ fn action_button(text: &'static str, bytes: Bytes, route: Route) -> Rect {
         .background(colors.surface_secondary)
         .cursor(CursorIcon::Pointer)
         .on_press(move |_| {
-            let _ = RouterContext::get().push(route.clone());
+            let _ = RouterContext::get().replace(route.clone());
         })
         .child(icon(bytes, 20., ACCENT))
         .child(label().font_weight(FontWeight::BOLD).text(text))

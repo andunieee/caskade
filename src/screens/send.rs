@@ -1,4 +1,4 @@
-use freya::{animation::*, clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
+use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterContext};
 
 use freya_cop::CopUri;
 
@@ -6,17 +6,17 @@ use crate::{
     app::Route,
     ark::{on_runtime, parse_destination},
     format::{format_relative, shorten},
-    screens::{FlowRequest, use_pending_order},
+    scan::{VIEWFINDER, Viewfinder},
+    screens::{FlowRequest, flow_for, use_pending_order},
     state::Network,
     ui::*,
-    wallet::use_wallet,
+    wallet::{Wallet, use_wallet},
 };
-
-const VIEWFINDER: f32 = 260.;
 
 /// Where a scanned or pasted text leads.
 #[derive(Clone, Copy)]
 struct Opener {
+    wallet: Wallet,
     network: Network,
     error: State<Option<String>>,
     /// Looking up the order a web address publishes.
@@ -70,10 +70,11 @@ impl Opener {
         });
     }
 
+    /// Opens a new flow to `uri`, or the one it started before if it starts only one.
     fn open_order(mut self, uri: CopUri) {
         self.error.set(None);
-        self.pending_order
-            .set(Some(FlowRequest { uri, session: None }));
+        let cassis = self.wallet.peek_cassis();
+        self.pending_order.set(Some(flow_for(cassis.as_ref(), uri)));
         let _ = RouterContext::get().push(Route::Order);
     }
 }
@@ -87,11 +88,13 @@ impl Component for SendScreen {
         let manual = use_state(String::new);
         let error = use_state(|| None::<String>);
         let resolving = use_state(|| false);
+        let live = use_state(|| false);
         let mut pending_order = use_pending_order();
         let colors = palette();
         let network = Network::CURRENT;
         let has_manual = !manual.read().trim().is_empty();
         let opener = Opener {
+            wallet,
             network,
             error,
             resolving,
@@ -145,10 +148,12 @@ impl Component for SendScreen {
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
+            let mut live = live;
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
+                    live.set(false);
                     opener.open(&contents);
                 }
             });
@@ -157,17 +162,21 @@ impl Component for SendScreen {
         ScrollView::new()
             .width(Size::fill())
             .height(Size::fill())
-            .child(page_header("Send", true))
+            .child(page_header("Pay", false))
             .child(
                 rect()
                     .width(Size::fill())
                     .padding((4., 16., 24., 16.))
                     .spacing(16.)
                     .cross_align(Alignment::center())
-                    .child(Scanner)
+                    .child(Viewfinder {
+                        size: VIEWFINDER,
+                        live: live(),
+                        toggle: Some(live),
+                    })
                     .child(label().font_size(13.).color(colors.text_secondary).text(
                         if cfg!(target_os = "android") {
-                            "Tap the viewfinder and point the camera at an address or an order."
+                            "Tap the viewfinder to scan an address or an order."
                         } else {
                             "Scanning is only available on Android. Paste an address instead."
                         },
@@ -244,94 +253,4 @@ impl Component for SendScreen {
                     }),
             )
     }
-}
-
-#[derive(PartialEq)]
-struct Scanner;
-
-impl Component for Scanner {
-    fn render(&self) -> impl IntoElement {
-        let scan_line = use_animation(|conf| {
-            conf.on_creation(OnCreation::Run);
-            conf.on_finish(OnFinish::reverse());
-            AnimNum::new(0., 1.)
-                .time(1600)
-                .ease(Ease::InOut)
-                .function(Function::Sine)
-        });
-        let progress = scan_line.get().value();
-        let inner = VIEWFINDER - 48.;
-
-        rect()
-            .width(Size::px(VIEWFINDER))
-            .height(Size::px(VIEWFINDER))
-            .corner_radius(28.)
-            .overflow(Overflow::Clip)
-            .background(
-                RadialGradient::new()
-                    .stop(((40, 40, 48), 0.))
-                    .stop(((8, 8, 10), 100.)),
-            )
-            .center()
-            .cursor(CursorIcon::Pointer)
-            .on_press(|_| {
-                #[cfg(target_os = "android")]
-                crate::scanner::start();
-            })
-            .child(icon(
-                lucide::qr_code(),
-                72.,
-                Color::from_af32rgb(0.15, 255, 255, 255),
-            ))
-            .child(corner(true, true))
-            .child(corner(true, false))
-            .child(corner(false, true))
-            .child(corner(false, false))
-            .child(
-                rect()
-                    .position(
-                        Position::new_absolute()
-                            .top(24. + progress * inner)
-                            .left(24.),
-                    )
-                    .width(Size::px(inner))
-                    .height(Size::px(2.))
-                    .background(ACCENT)
-                    .shadow(Shadow::new().blur(12.).color(ACCENT)),
-            )
-    }
-}
-
-fn corner(top: bool, left: bool) -> Rect {
-    const LEN: f32 = 34.;
-    const THICK: f32 = 4.;
-    const INSET: f32 = 18.;
-
-    let position = Position::new_absolute();
-    let position = if top {
-        position.top(INSET)
-    } else {
-        position.bottom(INSET)
-    };
-    let position = if left {
-        position.left(INSET)
-    } else {
-        position.right(INSET)
-    };
-
-    let bar = |x: f32, y: f32, w: f32, h: f32| {
-        rect()
-            .position(Position::new_absolute().left(x).top(y))
-            .width(Size::px(w))
-            .height(Size::px(h))
-            .corner_radius(2.)
-            .background(ACCENT)
-    };
-
-    rect()
-        .position(position)
-        .width(Size::px(LEN))
-        .height(Size::px(LEN))
-        .child(bar(0., if top { 0. } else { LEN - THICK }, LEN, THICK))
-        .child(bar(if left { 0. } else { LEN - THICK }, 0., THICK, LEN))
 }

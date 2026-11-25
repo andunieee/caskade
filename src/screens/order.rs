@@ -1,11 +1,14 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use freya::{icons::lucide, prelude::*};
-use freya_cop::{CopEvent, CopSession, CopUri, CopView, InvoiceOffer, InvoiceRequest};
+use freya_cop::{
+    CopEvent, CopSession, CopUri, CopView, InvoiceOffer, InvoiceRequest, Mode, SESSION_NOT_FOUND,
+};
 
 use crate::{
     cassis::{Cassis, PaymentNotes, PaymentOffer, store::Order},
     format::*,
+    skin::CaskadeSkin,
     ui::*,
     wallet::{OpKind, OpState, use_wallet},
 };
@@ -23,6 +26,21 @@ pub struct PendingOrder(pub State<Option<FlowRequest>>);
 
 pub fn use_pending_order() -> State<Option<FlowRequest>> {
     use_consume::<PendingOrder>().0
+}
+
+/// What the server says of itself, which arrives after the flow opens.
+#[derive(Clone, PartialEq)]
+struct About {
+    name: Option<String>,
+    single_use: bool,
+}
+
+/// An invoice the server sent that is not paid yet: the payer can come back to it while the flow
+/// is open, until the server sends another.
+#[derive(Clone, PartialEq)]
+struct Unpaid {
+    offer: PaymentOffer,
+    memo: Option<String>,
 }
 
 /// What the wallet asks the payer, over the page.
@@ -49,6 +67,9 @@ impl Component for OrderScreen {
         let wallet = use_wallet();
         let mut pending = use_pending_order();
         let sheet = use_state(|| None::<Sheet>);
+        let unpaid = use_state(|| None::<Unpaid>);
+        let mut about = use_state(|| None::<About>);
+        let skin = use_hook(CaskadeSkin::shared);
 
         // The session lives as long as this screen: leaving it ends the flow.
         let session = use_hook(move || {
@@ -56,9 +77,37 @@ impl Component for OrderScreen {
             let session =
                 CopSession::open(&crate::ark::runtime(), request.uri, request.session, None);
             if let Some(cassis) = wallet.peek_cassis() {
-                remember(&cassis, &session);
+                remember(&cassis, &session, None);
             }
             Some(Rc::new(RefCell::new(session)))
+        });
+
+        // The server's name and mode come with its metadata, after the page has started: keep
+        // what the flow is remembered by up to date with them.
+        use_future({
+            let session = session.clone();
+            move || {
+                let session = session.clone();
+                async move {
+                    let Some(session) = session else { return };
+                    loop {
+                        let now = {
+                            let mut s = session.borrow_mut();
+                            About {
+                                name: s.name(),
+                                single_use: s.mode() == Mode::SingleUse,
+                            }
+                        };
+                        if about.peek().as_ref() != Some(&now) {
+                            if let Some(cassis) = wallet.peek_cassis() {
+                                remember(&cassis, &session.borrow(), Some(&now));
+                            }
+                            about.set(Some(now));
+                        }
+                        async_io::Timer::after(Duration::from_millis(500)).await;
+                    }
+                }
+            }
         });
         let Some(session) = session else {
             return rect()
@@ -77,15 +126,19 @@ impl Component for OrderScreen {
             move |event: CopEvent| {
                 let cassis = wallet.peek_cassis();
                 if let Some(cassis) = &cassis {
-                    remember(cassis, &session.borrow());
+                    remember(cassis, &session.borrow(), about.peek().as_ref());
                 }
-                handle_event(cassis, sheet, event);
+                handle_event(cassis, sheet, unpaid, event);
             }
         };
 
         let (name, endpoint, via_relay) = {
-            let mut s = session.borrow_mut();
-            let name = s.name();
+            let s = session.borrow();
+            let name = about
+                .read()
+                .as_ref()
+                .and_then(|a| a.name.clone())
+                .or_else(|| s.uri().name().map(str::to_string));
             (name, s.uri().endpoint.clone(), s.uri().relay.is_some())
         };
         let colors = palette();
@@ -125,13 +178,21 @@ impl Component for OrderScreen {
                                             )),
                                     ),
                             )
-                            .child(CopView::new(session.clone(), on_event)),
+                            .child(CopView::new(session.clone(), on_event).skin(skin)),
                     ),
+            )
+            .maybe_child(
+                unpaid
+                    .read()
+                    .clone()
+                    .filter(|_| sheet.read().is_none())
+                    .map(|u| UnpaidBar { unpaid: u, sheet }),
             )
             .maybe_child(sheet.read().clone().map(|s| {
                 SheetView {
                     sheet: s,
                     state: sheet,
+                    unpaid,
                     session: session.clone(),
                     peer: name,
                 }
@@ -141,17 +202,55 @@ impl Component for OrderScreen {
     }
 }
 
-/// Keep the flow in the list of orders, so it can be reopened with the same session.
-fn remember(cassis: &Cassis, session: &CopSession) {
+/// Keep the flow in the list of orders, so it can be reopened with the same session. Until the
+/// server has said what it is (`about`), what was known of it before is kept.
+fn remember(cassis: &Cassis, session: &CopSession, about: Option<&About>) {
+    let known = cassis.order(session.session());
+    let name = about
+        .and_then(|a| a.name.clone())
+        .or_else(|| known.as_ref().and_then(|o| o.name.clone()))
+        .or_else(|| session.uri().name().map(str::to_string));
+    let single_use = match about {
+        Some(about) => about.single_use,
+        None => known.is_some_and(|o| o.single_use),
+    };
     cassis.remember_order(Order {
         session: session.session().to_string(),
         uri: session.uri().to_string(),
-        name: session.uri().name().map(str::to_string),
+        name,
         last_opened: jiff::Timestamp::now().as_second() as u64,
+        single_use,
     });
 }
 
-fn handle_event(cassis: Option<Cassis>, mut sheet: State<Option<Sheet>>, event: CopEvent) {
+/// The order flow a scanned `uri` opens: the one it started before if the server said it starts
+/// only one, else a new one.
+pub fn flow_for(cassis: Option<&Cassis>, uri: CopUri) -> FlowRequest {
+    let session = cassis.and_then(|cassis| {
+        cassis
+            .orders()
+            .into_iter()
+            .find(|o| o.single_use && CopUri::parse(&o.uri).is_ok_and(|u| u == uri))
+            .map(|o| o.session)
+    });
+    FlowRequest { uri, session }
+}
+
+fn handle_event(
+    cassis: Option<Cassis>,
+    mut sheet: State<Option<Sheet>>,
+    mut unpaid: State<Option<Unpaid>>,
+    event: CopEvent,
+) {
+    if event.close_reason() == Some(SESSION_NOT_FOUND) {
+        unpaid.set(None);
+        sheet.set(Some(Sheet::Message(Err(
+            "The server no longer has this order. What the wallet paid or received in it stays \
+             in its history."
+                .to_string(),
+        ))));
+        return;
+    }
     let Some(cassis) = cassis else {
         if !matches!(event, CopEvent::Closed(_)) {
             sheet.set(Some(Sheet::Message(Err(
@@ -161,12 +260,17 @@ fn handle_event(cassis: Option<Cassis>, mut sheet: State<Option<Sheet>>, event: 
         return;
     };
     match event {
-        CopEvent::Invoice(InvoiceOffer { invoice, memo }) => {
-            sheet.set(Some(match cassis.offer(invoice) {
-                Ok(offer) => Sheet::Pay { offer, memo },
-                Err(e) => Sheet::Message(Err(e)),
-            }))
-        }
+        // A new invoice replaces the one that was waiting.
+        CopEvent::Invoice(InvoiceOffer { invoice, memo }) => match cassis.offer(invoice) {
+            Ok(offer) => {
+                unpaid.set(Some(Unpaid {
+                    offer: offer.clone(),
+                    memo: memo.clone(),
+                }));
+                sheet.set(Some(Sheet::Pay { offer, memo }));
+            }
+            Err(e) => sheet.set(Some(Sheet::Message(Err(e)))),
+        },
         CopEvent::InvoiceRequest(request) => {
             let receivable = cassis.can_receive_from(&request.networks);
             sheet.set(Some(Sheet::Receive {
@@ -190,6 +294,57 @@ fn overlay(content: impl Into<Element>) -> Rect {
         .child(content)
 }
 
+/// The invoice the payer put off, to pay it after all.
+#[derive(PartialEq)]
+struct UnpaidBar {
+    unpaid: Unpaid,
+    sheet: State<Option<Sheet>>,
+}
+
+impl Component for UnpaidBar {
+    fn render(&self) -> impl IntoElement {
+        let unit = use_settings().read().unit;
+        let colors = palette();
+        let mut sheet = self.sheet;
+        let Unpaid { offer, memo } = self.unpaid.clone();
+        rect()
+            .layer(Layer::Overlay)
+            .position(Position::new_absolute().bottom(16.).left(16.).right(16.))
+            .width(Size::func(|ctx| Some(ctx.parent - 32.)))
+            .horizontal()
+            .content(Content::flex())
+            .cross_align(Alignment::center())
+            .padding((12., 16.))
+            .spacing(12.)
+            .corner_radius(16.)
+            .background(colors.surface_primary)
+            .shadow(Shadow::new().blur(16.).color(Color::BLACK.with_a(60)))
+            .child(icon(lucide::receipt(), 20., ACCENT))
+            .child(
+                label()
+                    .width(Size::flex(1.))
+                    .max_lines(1)
+                    .text_overflow(TextOverflow::Ellipsis)
+                    .text(format!(
+                        "Invoice for {} waiting",
+                        format_amount(offer.amount_sat as i64, unit)
+                    )),
+            )
+            .child(
+                Button::new()
+                    .cursor(CursorIcon::Pointer)
+                    .filled()
+                    .on_press(move |_| {
+                        sheet.set(Some(Sheet::Pay {
+                            offer: offer.clone(),
+                            memo: memo.clone(),
+                        }))
+                    })
+                    .child("Pay"),
+            )
+    }
+}
+
 fn wide_button(text: impl Into<String>) -> Button {
     Button::new()
         .cursor(CursorIcon::Pointer)
@@ -201,6 +356,7 @@ fn wide_button(text: impl Into<String>) -> Button {
 struct SheetView {
     sheet: Sheet,
     state: State<Option<Sheet>>,
+    unpaid: State<Option<Unpaid>>,
     session: Rc<RefCell<CopSession>>,
     peer: Option<String>,
 }
@@ -209,6 +365,7 @@ impl PartialEq for SheetView {
     fn eq(&self, other: &Self) -> bool {
         self.sheet == other.sheet
             && self.state == other.state
+            && self.unpaid == other.unpaid
             && Rc::ptr_eq(&self.session, &other.session)
             && self.peer == other.peer
     }
@@ -232,6 +389,7 @@ impl Component for SheetView {
                 offer: offer.clone(),
                 memo: memo.clone(),
                 state,
+                unpaid: self.unpaid,
                 peer: self.peer.clone(),
                 cop_session: self.session.borrow().session().to_string(),
             })),
@@ -268,6 +426,7 @@ struct PayCard {
     offer: PaymentOffer,
     memo: Option<String>,
     state: State<Option<Sheet>>,
+    unpaid: State<Option<Unpaid>>,
     peer: Option<String>,
     cop_session: String,
 }
@@ -282,6 +441,7 @@ impl Component for PayCard {
         let mut my_op = use_state(|| None::<u64>);
         let mut start_error = use_state(|| None::<String>);
         let mut state = self.state;
+        let mut unpaid = self.unpaid;
         let offer = self.offer.clone();
 
         let op = wallet.operation().filter(|op| Some(op.id) == my_op());
@@ -298,6 +458,9 @@ impl Component for PayCard {
         };
 
         if let Some(OpState::Done(_)) = op.as_ref().map(|op| &op.state) {
+            if unpaid.peek().as_ref().is_some_and(|u| u.offer == offer) {
+                unpaid.set(None);
+            }
             return rect()
                 .width(Size::fill())
                 .spacing(14.)
@@ -466,6 +629,7 @@ impl Component for ReceiveCard {
                     peer.clone(),
                     amount.clone(),
                 );
+                let cop_session = session.borrow().session().to_string();
                 spawn(async move {
                     let outcome = cassis
                         .invoice_for_offer(
@@ -473,6 +637,7 @@ impl Component for ReceiveCard {
                             request.memo.clone(),
                             request.expires_in,
                             peer,
+                            Some(cop_session),
                         )
                         .await;
                     busy.set(false);

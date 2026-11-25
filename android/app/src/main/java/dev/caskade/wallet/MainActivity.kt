@@ -1,22 +1,51 @@
 package dev.caskade.wallet
 
+import android.Manifest
 import android.app.NativeActivity
-import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.util.Size
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import com.google.zxing.integration.android.IntentIntegrator
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 private const val APP_BACKGROUND = 0xFF0D0D10.toInt()
+private const val CAMERA_REQUEST = 1
+
+/** The activity's lifecycle, for CameraX: a NativeActivity has none of its own. */
+private class CameraLifecycle : LifecycleOwner {
+    private val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle get() = registry
+
+    fun moveTo(state: Lifecycle.State) {
+        registry.currentState = state
+    }
+}
 
 class MainActivity : NativeActivity() {
+    private val cameraLifecycle = CameraLifecycle()
+    private lateinit var cameraThread: ExecutorService
+    private var cameraProvider: ProcessCameraProvider? = null
+    /** Whether the app wants the camera on: it can be asked to stop before it has started. */
+    private var cameraWanted = false
+
     private fun findNativeSurfaceView(view: View): View? {
         if (view is SurfaceView) return view
         if (view is ViewGroup) {
@@ -31,6 +60,8 @@ class MainActivity : NativeActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cameraLifecycle.moveTo(Lifecycle.State.CREATED)
+        cameraThread = Executors.newSingleThreadExecutor()
 
         // NativeActivity loads the library with dlopen, which the JVM does not
         // know about. Register it so `nativeSetInsets` can be resolved.
@@ -76,26 +107,107 @@ class MainActivity : NativeActivity() {
 
     private external fun nativeSetInsets(left: Float, top: Float, right: Float, bottom: Float)
 
-    /** Opens the embedded ZXing scanner. Called from Rust on the Java main thread. */
-    @Suppress("DEPRECATION")
-    fun startScanner() {
-        IntentIntegrator(this)
-            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-            .setPrompt("Scan a Lightning invoice")
-            .setBeepEnabled(false)
-            .setOrientationLocked(false)
-            .initiateScan()
+    override fun onResume() {
+        super.onResume()
+        cameraLifecycle.moveTo(Lifecycle.State.RESUMED)
     }
 
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data) ?: return
-        result.contents
-            ?.takeIf { it.isNotBlank() }
-            ?.let(::nativeOnQrScanned)
+    override fun onPause() {
+        cameraLifecycle.moveTo(Lifecycle.State.CREATED)
+        super.onPause()
     }
 
-    private external fun nativeOnQrScanned(contents: String)
+    override fun onDestroy() {
+        cameraLifecycle.moveTo(Lifecycle.State.DESTROYED)
+        cameraThread.shutdown()
+        super.onDestroy()
+    }
+
+    /** Starts sending camera frames to Rust, asking for the camera first if needed. Called from Rust. */
+    fun startCamera() = runOnUiThread {
+        cameraWanted = true
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            bindCamera()
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+        }
+    }
+
+    /** Stops the camera. Called from Rust. */
+    fun stopCamera() = runOnUiThread {
+        cameraWanted = false
+        cameraProvider?.unbindAll()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != CAMERA_REQUEST || !cameraWanted) return
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            bindCamera()
+        } else {
+            nativeOnCameraError("Caskade needs the camera to scan. Allow it in the app's settings.")
+        }
+    }
+
+    private fun bindCamera() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            if (!cameraWanted) return@addListener
+            val provider = try {
+                future.get()
+            } catch (e: Exception) {
+                nativeOnCameraError("The camera could not be opened.")
+                return@addListener
+            }
+            cameraProvider = provider
+
+            // Small frames: they are copied to Rust, shown in a small square and decoded.
+            val resolution = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(640, 480),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    )
+                )
+                .build()
+            val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(resolution)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .build()
+            analysis.setAnalyzer(cameraThread) { image ->
+                image.use {
+                    val plane = it.planes[0]
+                    nativeOnCameraFrame(
+                        plane.buffer,
+                        it.width,
+                        it.height,
+                        plane.rowStride,
+                        it.imageInfo.rotationDegrees,
+                    )
+                }
+            }
+
+            provider.unbindAll()
+            try {
+                provider.bindToLifecycle(cameraLifecycle, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+            } catch (e: Exception) {
+                nativeOnCameraError("This device has no camera to scan with.")
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private external fun nativeOnCameraFrame(
+        buffer: java.nio.ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        rotation: Int,
+    )
+
+    private external fun nativeOnCameraError(message: String)
 }

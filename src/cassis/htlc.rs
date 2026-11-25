@@ -405,6 +405,7 @@ impl HtlcFunder for ArkHtlcs {
         self.store.update(&request.payment_hash.to_string(), |p| {
             p.txid = Some(txid.to_string());
             p.locked_sat = amount_sat;
+            p.refund_at = Some(u64::from(options.refund_locktime));
         });
         Ok(vhtlc_descriptor(&options))
     }

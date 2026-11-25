@@ -24,6 +24,17 @@ pub enum PaymentStatus {
     Failed,
 }
 
+/// A hop of the route a payment was sent over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RouteHop {
+    /// The router's node key.
+    pub node: String,
+    pub from: String,
+    pub to: String,
+    pub fee_base_msat: u64,
+    pub fee_ppm: u64,
+}
+
 /// A payment on Cassis, sent or received.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Payment {
@@ -51,11 +62,31 @@ pub struct Payment {
     /// The Ark transaction that took a failed payment back.
     #[serde(default)]
     pub refund_txid: Option<String>,
+    /// When the HTLC a sent payment locked can be taken back, if the payee never claims it.
+    #[serde(default)]
+    pub refund_at: Option<u64>,
+    /// The route it was sent over: empty when it was direct, or never got one.
+    #[serde(default)]
+    pub route: Vec<RouteHop>,
+    /// The position in `route` of the hop a failed payment stopped at, when a hop is to blame.
+    #[serde(default)]
+    pub failed_hop: Option<u32>,
+    /// What the failed hop did.
+    #[serde(default)]
+    pub hop_error: Option<String>,
 }
 
 impl Payment {
     pub fn fee_sat(&self) -> u64 {
         self.locked_sat.saturating_sub(self.amount_sat)
+    }
+
+    /// Whether it locked coins in an HTLC that is neither claimed nor taken back yet.
+    pub fn htlc_pending(&self) -> bool {
+        self.direction == Direction::Sent
+            && self.txid.is_some()
+            && self.refund_txid.is_none()
+            && self.status != PaymentStatus::Done
     }
 }
 
@@ -64,8 +95,13 @@ impl Payment {
 pub struct Order {
     pub session: String,
     pub uri: String,
+    /// What the server calls itself, else what the URI said.
     pub name: Option<String>,
     pub last_opened: u64,
+    /// The server said its URI starts one flow only (`single_use`): scanning it again reopens
+    /// this one.
+    #[serde(default)]
+    pub single_use: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -160,6 +196,14 @@ impl Store {
         let mut orders = self.lock().orders.clone();
         orders.sort_by_key(|o| std::cmp::Reverse(o.last_opened));
         orders
+    }
+
+    pub fn order(&self, session: &str) -> Option<Order> {
+        self.lock()
+            .orders
+            .iter()
+            .find(|o| o.session == session)
+            .cloned()
     }
 
     pub fn remember_order(&self, order: Order) {

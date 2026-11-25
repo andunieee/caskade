@@ -6,9 +6,13 @@ mod cassis;
 mod format;
 mod insets;
 mod price;
+#[cfg(any(target_os = "android", test))]
+mod qr;
+mod scan;
 #[cfg(target_os = "android")]
 mod scanner;
 mod screens;
+mod skin;
 mod state;
 mod storage;
 mod ui;

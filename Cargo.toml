@@ -42,9 +42,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 rand = "0.8"
 anyhow = "1"
 jiff = "0.2"
-freya-hypereffect = "0.1.1"
-freya-cop = "0.1.1"
-hypereffect = "0.6.3"
+freya-hypereffect = "0.2.1"
+freya-cop = "0.2.0"
+iroh = "1.0.3"
+hypereffect = "0.7.0"
 cassis-core = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2" }
 cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", features = ["arkade"] }
 cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "91380cd118223c752e58921405e2e6b78d0814b2", default-features = false, features = ["arkade"] }
@@ -62,6 +63,7 @@ android_logger = "0.15"
 # ark-client pulls in reqwest with native-tls, which needs OpenSSL.
 openssl = { version = "0.10", features = ["vendored"] }
 jni = "0.22"
+rqrr = { version = "0.11", default-features = false }
 winit = { version = "0.30.12", features = ["android-native-activity", "rwh_06"] }
 
 [lib]
@@ -72,3 +74,6 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "caskade"
 path = "src/main.rs"
+
+[dev-dependencies]
+rqrr = { version = "0.11", default-features = false }

@@ -4,8 +4,13 @@
 //! `arkade::<host>`), served by the wallet's own Ark client: it locks the HTLCs of payments and
 //! claims the ones it is paid (see [`htlc::ArkHtlcs`]), so the wallet's coins are all there is.
 //! The Cassis node's identity derives from the same recovery phrase.
+//!
+//! Payers reach the wallet through its payment portal (see [`portal`]), which hands them invoices
+//! the wallet keeps no record of (see [`invoice`]).
 
 mod htlc;
+mod invoice;
+mod portal;
 pub mod store;
 
 use std::{
@@ -21,7 +26,9 @@ use serde_json::Value;
 
 use crate::ark::{Backend, HistoryEntry, TxKind, on_runtime};
 use htlc::ArkHtlcs;
-use store::{Direction, Order, Payment, PaymentStatus, Store};
+use portal::Portal;
+pub use portal::{LinkInvoice, ReceiveLink};
+use store::{Direction, Order, Payment, PaymentStatus, RouteHop, Store};
 
 /// The nostr relays routes are read from, until the user picks their own.
 pub const DEFAULT_RELAYS: &[&str] = &[
@@ -73,12 +80,23 @@ pub fn network_id(server: &str) -> Result<NetworkId, String> {
     Ok(id)
 }
 
-/// The nodes started in this process with their stores, by the recovery phrase they belong to.
-/// A node's database can only be open once, so reconnecting to another server keeps the node;
-/// so does the store, since earlier connections keep settling their payments.
-static NODES: LazyLock<Mutex<HashMap<String, (Node, Arc<Store>)>>> = LazyLock::new(Mutex::default);
+/// What a recovery phrase has on Cassis, kept for as long as the process runs.
+#[derive(Clone)]
+struct Home {
+    node: Node,
+    store: Arc<Store>,
+    portal: Arc<Portal>,
+    /// What the preimages of the portal's invoices are keyed with.
+    invoice_secret: [u8; 32],
+}
 
-async fn node_for(mnemonic: &Mnemonic) -> Result<(Node, Arc<Store>), String> {
+/// The nodes started in this process with their stores and portals, by the recovery phrase they
+/// belong to. A node's database can only be open once, so reconnecting to another server keeps
+/// the node; so does the store, since earlier connections keep settling their payments, and so
+/// does the portal, since the links it gave out name its endpoint.
+static NODES: LazyLock<Mutex<HashMap<String, Home>>> = LazyLock::new(Mutex::default);
+
+async fn node_for(mnemonic: &Mnemonic) -> Result<Home, String> {
     let words = mnemonic.to_string();
     // Not the phrase itself: it names a directory.
     let tag = sha256::Hash::hash(format!("caskade/cassis-node/{words}").as_bytes());
@@ -87,6 +105,7 @@ async fn node_for(mnemonic: &Mnemonic) -> Result<(Node, Arc<Store>), String> {
         return Ok(found.clone());
     }
     let keys = NodeKeys::from_mnemonic(&words).map_err(|e| format!("Cassis keys: {e}"))?;
+    let portal = Arc::new(Portal::new(keys.order_endpoint_secret()));
     let dir = format!("cassis/{tag}");
     let db = cassis_wallet::open_db(&crate::storage::data_dir().join(&dir))?;
     let node = Node::start(
@@ -99,7 +118,12 @@ async fn node_for(mnemonic: &Mnemonic) -> Result<(Node, Arc<Store>), String> {
         Vec::new(),
     )
     .await?;
-    let found = (node, Arc::new(Store::load(format!("{dir}/caskade.json"))));
+    let found = Home {
+        node,
+        store: Arc::new(Store::load(format!("{dir}/caskade.json"))),
+        portal,
+        invoice_secret: invoice::invoice_secret(&mnemonic.to_seed("")),
+    };
     NODES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -115,6 +139,8 @@ struct Inner {
     node: Node,
     network: NetworkId,
     store: Arc<Store>,
+    portal: Arc<Portal>,
+    invoice_secret: [u8; 32],
 }
 
 impl PartialEq for Cassis {
@@ -127,7 +153,12 @@ impl PartialEq for Cassis {
 pub async fn open(backend: Backend, server: String, mnemonic: Mnemonic) -> Result<Cassis, String> {
     on_runtime(async move {
         let network = network_id(&server)?;
-        let (node, store) = node_for(&mnemonic).await?;
+        let Home {
+            node,
+            store,
+            portal,
+            invoice_secret,
+        } = node_for(&mnemonic).await?;
         let htlcs = Arc::new(ArkHtlcs::new(
             network.clone(),
             backend.clone(),
@@ -135,12 +166,27 @@ pub async fn open(backend: Backend, server: String, mnemonic: Mnemonic) -> Resul
         ));
         node.set_funder(network.clone(), htlcs.clone());
         node.set_receiver(network.clone(), htlcs);
+        node.set_preimage_releaser(Arc::new(invoice::Releaser {
+            network: network.clone(),
+            store: store.clone(),
+            secret: invoice_secret,
+        }));
         log::info!("on Cassis as {} on {network}", node.iroh_peer_id());
-        Ok(Cassis(Arc::new(Inner {
+        let cassis = Cassis(Arc::new(Inner {
             node,
             network,
             store,
-        })))
+            portal: portal.clone(),
+            invoice_secret,
+        }));
+        // Answer the links handed out before, from this wallet.
+        portal.serve_for(&cassis);
+        tokio::spawn(async move {
+            if let Err(error) = portal.endpoint().await {
+                log::warn!("the payment portal is closed: {error}");
+            }
+        });
+        Ok(cassis)
     })
     .await
 }
@@ -189,6 +235,20 @@ pub struct CassisInfo {
     pub error: Option<String>,
     /// This entry is the refund of a failed payment, not the payment.
     pub refund: bool,
+    /// The order flow it was paid in.
+    pub cop_session: Option<String>,
+    /// The Ark transaction that locked it (sent) or claimed it (received).
+    pub txid: Option<String>,
+    /// The Ark transaction that took a failed payment back.
+    pub refund_txid: Option<String>,
+    /// When the HTLC of a sent payment can be taken back.
+    pub refund_at: Option<u64>,
+    /// Its HTLC is locked, and neither claimed nor taken back.
+    pub htlc_pending: bool,
+    pub expires_at: u64,
+    pub route: Vec<RouteHop>,
+    pub failed_hop: Option<u32>,
+    pub hop_error: Option<String>,
 }
 
 impl CassisInfo {
@@ -203,6 +263,15 @@ impl CassisInfo {
             peer: payment.peer.clone(),
             error: payment.error.clone(),
             refund,
+            cop_session: payment.cop_session.clone(),
+            txid: payment.txid.clone(),
+            refund_txid: payment.refund_txid.clone(),
+            refund_at: payment.refund_at,
+            htlc_pending: payment.htlc_pending(),
+            expires_at: payment.expires_at,
+            route: payment.route.clone(),
+            failed_hop: payment.failed_hop,
+            hop_error: payment.hop_error.clone(),
         }
     }
 }
@@ -226,8 +295,95 @@ impl Cassis {
         self.0.store.orders()
     }
 
+    pub fn order(&self, session: &str) -> Option<Order> {
+        self.0.store.order(session)
+    }
+
     pub fn remember_order(&self, order: Order) {
         self.0.store.remember_order(order);
+    }
+
+    /// The sent payments whose HTLCs are locked, and neither claimed nor taken back yet.
+    pub fn pending_htlcs(&self) -> Vec<Payment> {
+        let mut pending: Vec<_> = self
+            .0
+            .store
+            .payments()
+            .into_iter()
+            .filter(Payment::htlc_pending)
+            .collect();
+        pending.sort_by_key(|p| std::cmp::Reverse(p.created_at));
+        pending
+    }
+
+    /// A link to the wallet's payment portal for payers to scan, asking for `amount_sat`, or for
+    /// what the payer chooses if `None`.
+    pub async fn receive_link(
+        &self,
+        amount_sat: Option<u64>,
+        description: Option<String>,
+    ) -> Result<ReceiveLink, String> {
+        let portal = self.0.portal.clone();
+        on_runtime(async move { portal.receive_link(amount_sat, description).await }).await
+    }
+
+    /// The invoices the portal issued for the link `request`, oldest first.
+    pub fn link_invoices(&self, request: &str) -> Vec<LinkInvoice> {
+        self.0.portal.link_invoices(request)
+    }
+
+    /// Whether the node has claimed the payment for `payment_hash`.
+    pub fn is_settled(&self, payment_hash: &str) -> bool {
+        self.settled_at(payment_hash).is_some()
+    }
+
+    /// When the node claimed the payment for `payment_hash`, or the payee claimed it from us.
+    fn settled_at(&self, payment_hash: &str) -> Option<u64> {
+        let hash = lowercase_hex::decode(payment_hash)
+            .ok()
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())?;
+        let tx = self
+            .0
+            .node
+            .db()
+            .transactions()
+            .get(TransactionHash(hash))
+            .ok()
+            .flatten()?;
+        Some(tx.at)
+    }
+
+    /// An invoice for `amount_sat` the wallet keeps no record of: its metadata brings its terms
+    /// back with the payment, see [`invoice`].
+    async fn issue_invoice(
+        &self,
+        amount_sat: u64,
+        memo: Option<String>,
+        expires_in: Option<u64>,
+        peer: Option<String>,
+    ) -> Result<Invoice, String> {
+        let inner = &self.0;
+        let expires_at = unix_now() + expires_in.unwrap_or(15 * 60).clamp(60, 24 * 3600);
+        let (metadata, preimage) = invoice::issue(
+            &inner.invoice_secret,
+            invoice::Terms {
+                amount_msat: amount_sat * 1000,
+                expires_at,
+                memo: memo.clone(),
+                peer,
+            },
+        )?;
+        inner
+            .node
+            .build_invoice(
+                std::slice::from_ref(&inner.network),
+                preimage.sha256(),
+                amount_sat * 1000,
+                expires_at,
+                memo,
+                Some(metadata),
+            )
+            .await
     }
 
     /// Reads an invoice a server sent and works out how it would be paid.
@@ -284,14 +440,32 @@ impl Cassis {
                 settled_at: None,
                 txid: None,
                 refund_txid: None,
+                refund_at: None,
+                route: Vec::new(),
+                failed_hop: None,
+                hop_error: None,
             });
 
             // The HTLC is funded from the wallet's coins, see [`ArkHtlcs`].
             let outcome = inner
                 .node
                 .pay(&offer.invoice, &inner.network, &relays, &HashSet::new())
-                .await
-                .and_then(|report| report.outcome.map(|_| ()).map_err(|f| f.message));
+                .await;
+            // A payment that could not start has no route; otherwise the report says how far it
+            // got.
+            let outcome = outcome.and_then(|report| {
+                let route = report.route.iter().map(route_hop).collect();
+                inner.store.update(&hash, |p| p.route = route);
+                report.outcome.map(|_| ()).map_err(|failure| {
+                    if let Some(hop) = &failure.hop {
+                        inner.store.update(&hash, |p| {
+                            p.failed_hop = u32::try_from(hop.index).ok();
+                            p.hop_error = Some(hop.error.to_string());
+                        });
+                    }
+                    failure.message
+                })
+            });
             inner.store.update(&hash, |p| match &outcome {
                 Ok(()) => {
                     p.status = PaymentStatus::Done;
@@ -312,14 +486,15 @@ impl Cassis {
         networks.iter().any(|n| *n == self.0.network.0)
     }
 
-    /// Makes the invoice that answers an `invoicerequest` offering `amount_sat`. Returns it as
-    /// the JSON to send back.
+    /// Makes the invoice that answers an `invoicerequest` offering `amount_sat` in the order
+    /// flow `cop_session`. Returns it as the JSON to send back.
     pub async fn invoice_for_offer(
         &self,
         amount_sat: u64,
         memo: Option<String>,
         expires_in: Option<u64>,
         peer: Option<String>,
+        cop_session: Option<String>,
     ) -> Result<Value, String> {
         let cassis = self.clone();
         on_runtime(async move {
@@ -343,7 +518,7 @@ impl Cassis {
                 locked_sat: 0,
                 description: memo,
                 peer,
-                cop_session: None,
+                cop_session,
                 status: PaymentStatus::Pending,
                 error: None,
                 created_at: unix_now(),
@@ -351,6 +526,10 @@ impl Cassis {
                 settled_at: None,
                 txid: None,
                 refund_txid: None,
+                refund_at: None,
+                route: Vec::new(),
+                failed_hop: None,
+                hop_error: None,
             });
             serde_json::to_value(&invoice).map_err(|e| e.to_string())
         })
@@ -375,28 +554,27 @@ impl Cassis {
             if payment.status != PaymentStatus::Pending {
                 continue;
             }
-            let settled = lowercase_hex::decode(&payment.payment_hash)
-                .ok()
-                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-                .and_then(|hash| {
-                    self.0
-                        .node
-                        .db()
-                        .transactions()
-                        .get(TransactionHash(hash))
-                        .ok()
-                        .flatten()
-                });
+            let settled = self.settled_at(&payment.payment_hash);
             self.0.store.update(&payment.payment_hash, |p| {
-                if let Some(tx) = settled {
+                if let Some(at) = settled {
                     p.status = PaymentStatus::Done;
-                    p.settled_at = Some(tx.at);
+                    p.settled_at = Some(at);
                 } else if p.expires_at + 3600 < now {
                     p.status = PaymentStatus::Failed;
                     p.error = Some("expired".into());
                 }
             });
         }
+    }
+}
+
+fn route_hop(hop: &cassis_core::routing::RouteAnnouncement) -> RouteHop {
+    RouteHop {
+        node: hop.node_pubkey.to_string(),
+        from: hop.from.0.clone(),
+        to: hop.to.0.clone(),
+        fee_base_msat: hop.fee_base_msat,
+        fee_ppm: hop.fee_ppm,
     }
 }
 
@@ -488,6 +666,10 @@ mod tests {
             settled_at: None,
             txid: None,
             refund_txid: None,
+            refund_at: None,
+            route: Vec::new(),
+            failed_hop: None,
+            hop_error: None,
         }
     }
 

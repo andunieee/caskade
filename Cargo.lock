@@ -1468,7 +1468,8 @@ dependencies = [
  "freya-hypereffect",
  "freya-winit",
  "futures",
- "hypereffect",
+ "hypereffect 0.7.0",
+ "iroh",
  "jiff",
  "jni 0.22.4",
  "log",
@@ -1477,6 +1478,7 @@ dependencies = [
  "qrcode",
  "rand 0.8.8",
  "reqwest 0.12.28",
+ "rqrr",
  "rustls",
  "serde",
  "serde_json",
@@ -1553,7 +1555,7 @@ dependencies = [
  "cassis-networks",
  "clap",
  "futures",
- "hypereffect",
+ "hypereffect 0.6.3",
  "iroh",
  "iroh-base",
  "lowercase-hex",
@@ -2961,15 +2963,15 @@ dependencies = [
 
 [[package]]
 name = "freya-cop"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f4d51256875fe90a1367674902dbd312a03f6445e0559a855e84a645cedb9b4"
+checksum = "5ecff132d1c3bccda1218ee797027aec4618945313e0290a8470938036c5b662"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
  "freya",
  "freya-hypereffect",
- "hypereffect",
+ "hypereffect 0.7.0",
  "iroh",
  "rand 0.8.8",
  "reqwest 0.12.28",
@@ -3036,14 +3038,15 @@ dependencies = [
 
 [[package]]
 name = "freya-hypereffect"
-version = "0.1.1"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66a09470d639a6145159caaf005cd3531d75f147bc4eef4629258032cf4c2a3d"
+checksum = "a982e631dec6b05719b76f367b49a8b12444c54febc2ecd53ca24109f0288d98"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "freya",
- "hypereffect",
+ "hypereffect 0.7.0",
+ "serde",
 ]
 
 [[package]]
@@ -3341,6 +3344,34 @@ dependencies = [
  "pin-project-lite",
  "slab",
 ]
+
+[[package]]
+name = "g2gen"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5a7e0eb46f83a20260b850117d204366674e85d3a908d90865c78df9a6b1dfc"
+dependencies = [
+ "g2poly",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "g2p"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "539e2644c030d3bf4cd208cb842d2ce2f80e82e6e8472390bcef83ceba0d80ad"
+dependencies = [
+ "g2gen",
+ "g2poly",
+]
+
+[[package]]
+name = "g2poly"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
 
 [[package]]
 name = "generational-box"
@@ -3985,6 +4016,17 @@ name = "hypereffect"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51fed57ea32950c8b667334c4cc48241e4f7d246730f19f25b60856e6caf7a43"
+dependencies = [
+ "cel 0.15.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hypereffect"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "612c20ff6ff82b06426891d305ccd6808581bd740cc99583efeee7d2cdf80ec4"
 dependencies = [
  "cel 0.15.0",
  "serde",
@@ -7418,6 +7460,16 @@ checksum = "93411e420bcd1a75ddd1dc3caf18c23155eda2c090631a85af21ba19e97093b5"
 dependencies = [
  "smallvec",
  "str_indices",
+]
+
+[[package]]
+name = "rqrr"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d084c50c5cfa397a081850da329566c8667b0b6c4e81da16abff1fef27de93b"
+dependencies = [
+ "g2p",
+ "lru 0.18.5",
 ]
 
 [[package]]

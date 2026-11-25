@@ -1,8 +1,11 @@
+use std::time::Duration;
+
 use freya::{icons::lucide, prelude::*};
 use qrcode::{QrCode, render::svg};
 
 use crate::{
     ark::{onchain_uri, payment_uri},
+    cassis::ReceiveLink,
     format::{format_amount, parse_amount, shorten},
     state::Unit,
     ui::*,
@@ -15,6 +18,8 @@ enum Kind {
     Unified,
     Ark,
     Deposit,
+    /// A `cop://` link to the wallet's payment portal, which hands each payer a Cassis invoice.
+    Cassis,
 }
 
 fn qr_svg(data: &str) -> Option<Bytes> {
@@ -66,6 +71,10 @@ impl Component for ReceiveScreen {
                 }),
                 "Bitcoin sent here is onchain. Once confirmed it moves into Ark automatically in the next batch, while the app is open.",
             ),
+            (Kind::Cassis, Some(_)) => (
+                None,
+                "Payers scan the link with a Cassis wallet and get an invoice from this app, on any network Cassis routes from. Keep the app open until you are paid: the link is answered from here.",
+            ),
         };
         let accepts_amount = kind() != Kind::Ark;
 
@@ -101,6 +110,13 @@ impl Component for ReceiveScreen {
                                     .selected(kind() == Kind::Deposit)
                                     .on_press(move |_| kind.set(Kind::Deposit))
                                     .child("Onchain"),
+                            )
+                            .child(
+                                ButtonSegment::new()
+                                    .cursor(CursorIcon::Pointer)
+                                    .selected(kind() == Kind::Cassis)
+                                    .on_press(move |_| kind.set(Kind::Cassis))
+                                    .child("Cassis"),
                             ),
                     )
                     .map(address, |el, address| el.child(AddressView { address }))
@@ -141,6 +157,12 @@ impl Component for ReceiveScreen {
                                     })),
                             )
                     }))
+                    .maybe_child((kind() == Kind::Cassis && snapshot.is_some()).then(|| {
+                        CassisLink {
+                            amount_sat,
+                            valid: amount_error.is_none(),
+                        }
+                    }))
                     .child(
                         paragraph()
                             .width(Size::fill())
@@ -150,6 +172,178 @@ impl Component for ReceiveScreen {
                             .span(hint),
                     ),
             )
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum Stage {
+    Asking,
+    /// The link, and the amount it asks for: `None` if the payer chooses it.
+    Waiting(ReceiveLink, Option<u64>),
+    Done(u64),
+    Failed(String),
+}
+
+/// A link to the payment portal for the amount typed above, or for what the payer chooses.
+#[derive(PartialEq)]
+struct CassisLink {
+    amount_sat: Option<u64>,
+    valid: bool,
+}
+
+impl Component for CassisLink {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let unit = use_settings().read().unit;
+        let colors = palette();
+        let memo = use_state(String::new);
+        let mut stage = use_state(|| Stage::Asking);
+        let mut busy = use_state(|| false);
+        let amount_sat = self.amount_sat;
+
+        let Some(cassis) = wallet.cassis() else {
+            return rect()
+                .width(Size::fill())
+                .child(banner(
+                    "This wallet is not on Cassis yet, see Settings.",
+                    NEGATIVE,
+                ))
+                .into_element();
+        };
+
+        let create = move |_| {
+            if busy() {
+                return;
+            }
+            busy.set(true);
+            let cassis = cassis.clone();
+            let note = memo.read().trim().to_owned();
+            let note = (!note.is_empty()).then_some(note);
+            spawn(async move {
+                match cassis.receive_link(amount_sat, note).await {
+                    Ok(link) => {
+                        let request = link.request.clone();
+                        stage.set(Stage::Waiting(link, amount_sat));
+                        busy.set(false);
+                        // Each payer who opens the link gets an invoice of their own: the first
+                        // one paid is what was received.
+                        loop {
+                            async_io::Timer::after(Duration::from_secs(2)).await;
+                            if !matches!(*stage.peek(), Stage::Waiting(..)) {
+                                return;
+                            }
+                            let paid = cassis
+                                .link_invoices(&request)
+                                .into_iter()
+                                .find(|invoice| cassis.is_settled(&invoice.payment_hash));
+                            if let Some(invoice) = paid {
+                                stage.set(Stage::Done(invoice.amount_sat));
+                                wallet.refresh().await;
+                                return;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        stage.set(Stage::Failed(e));
+                        busy.set(false);
+                    }
+                }
+            });
+        };
+
+        let button = |text: &'static str| {
+            Button::new()
+                .cursor(CursorIcon::Pointer)
+                .expanded()
+                .width(Size::fill())
+                .child(text)
+        };
+
+        match stage.read().clone() {
+            Stage::Asking => rect()
+                .width(Size::fill())
+                .spacing(12.)
+                .child(
+                    Input::new(memo)
+                        .width(Size::fill())
+                        .placeholder("What it is for (optional)"),
+                )
+                .child(
+                    button(if busy() {
+                        "Making the link…"
+                    } else if amount_sat.is_some() {
+                        "Create link"
+                    } else {
+                        "Create link, payer chooses the amount"
+                    })
+                    .filled()
+                    .enabled(self.valid && !busy())
+                    .on_press(create),
+                )
+                .into_element(),
+            Stage::Waiting(link, sats) => {
+                rect()
+                    .width(Size::fill())
+                    .spacing(16.)
+                    .cross_align(Alignment::center())
+                    .child(label().font_size(24.).font_weight(FontWeight::BOLD).text(
+                        sats.map_or("Any amount".to_string(), |a| format_amount(a as i64, unit)),
+                    ))
+                    .child(AddressView { address: link.uri })
+                    .child(
+                        rect()
+                            .horizontal()
+                            .spacing(8.)
+                            .cross_align(Alignment::center())
+                            .child(CircularLoader::new().size(18.))
+                            .child(
+                                label()
+                                    .font_size(13.)
+                                    .color(colors.text_secondary)
+                                    .text("Waiting for a payment"),
+                            ),
+                    )
+                    .child(
+                        button("New link")
+                            .flat()
+                            .on_press(move |_| stage.set(Stage::Asking)),
+                    )
+                    .into_element()
+            }
+            Stage::Done(received) => rect()
+                .width(Size::fill())
+                .padding((12., 0.))
+                .spacing(14.)
+                .cross_align(Alignment::center())
+                .child(icon_badge(
+                    lucide::check(),
+                    72.,
+                    POSITIVE,
+                    POSITIVE.with_a(40),
+                ))
+                .child(
+                    label()
+                        .font_size(22.)
+                        .font_weight(FontWeight::BOLD)
+                        .text(format!("Received {}", format_amount(received as i64, unit))),
+                )
+                .child(
+                    button("Done")
+                        .filled()
+                        .on_press(move |_| stage.set(Stage::Asking)),
+                )
+                .into_element(),
+            Stage::Failed(error) => rect()
+                .width(Size::fill())
+                .spacing(12.)
+                .child(banner(error, NEGATIVE))
+                .child(
+                    button("Try again")
+                        .outline()
+                        .on_press(move |_| stage.set(Stage::Asking)),
+                )
+                .into_element(),
+        }
     }
 }
 

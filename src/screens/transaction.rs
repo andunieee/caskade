@@ -1,13 +1,16 @@
-use freya::{icons::lucide, prelude::*};
+use freya::{icons::lucide, prelude::*, router::RouterContext};
+use freya_cop::CopUri;
 
 use crate::{
+    app::Route,
     ark::TxKind,
     cassis::{
         CassisInfo,
-        store::{Direction, PaymentStatus},
+        store::{Direction, Order, PaymentStatus},
     },
     format::*,
-    state::Network,
+    screens::{FlowRequest, use_pending_order},
+    state::{Network, Unit},
     ui::*,
     wallet::use_wallet,
 };
@@ -25,6 +28,7 @@ impl Component for TransactionScreen {
         let colors = palette();
         let unit = settings.read().unit;
         let esplora = Network::CURRENT.default_esplora();
+        let pending_order = use_pending_order();
         let tx = wallet
             .snapshot()
             .and_then(|s| s.history.into_iter().find(|t| t.txid == self.txid));
@@ -149,6 +153,20 @@ impl Component for TransactionScreen {
                             }),
                     ))
                     .maybe_child(tx.cassis.as_ref().map(|c| cassis_details(c, unit)))
+                    .maybe_child(tx.cassis.as_ref().and_then(|c| htlc_details(c, &tx.txid)))
+                    .maybe_child(
+                        tx.cassis
+                            .as_ref()
+                            .filter(|c| !c.route.is_empty())
+                            .map(route_details),
+                    )
+                    .maybe_child(
+                        tx.cassis
+                            .as_ref()
+                            .and_then(|c| c.cop_session.as_deref())
+                            .and_then(|session| wallet.cassis()?.order(session))
+                            .map(|order| order_details(order, pending_order)),
+                    )
                     .child(
                         paragraph()
                             .width(Size::fill())
@@ -183,7 +201,46 @@ impl Component for TransactionScreen {
     }
 }
 
-fn cassis_details(c: &CassisInfo, unit: crate::state::Unit) -> Rect {
+/// The rows of a section, with dividers between them.
+fn rows(rows: Vec<Rect>) -> Rect {
+    let mut content = rect().width(Size::fill());
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            content = content.child(divider());
+        }
+        content = content.child(row);
+    }
+    content
+}
+
+/// A row naming another transaction of the history, which opens it.
+fn tx_row(title: &'static str, txid: &str) -> Rect {
+    let colors = palette();
+    let target = txid.to_string();
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::flex())
+        .cross_align(Alignment::center())
+        .spacing(10.)
+        .padding((10., 0.))
+        .cursor(CursorIcon::Pointer)
+        .on_press(move |_| {
+            let _ = RouterContext::get().push(Route::Transaction {
+                txid: target.clone(),
+            });
+        })
+        .child(
+            label()
+                .width(Size::flex(1.))
+                .color(colors.text_secondary)
+                .text(title),
+        )
+        .child(label().font_size(13.).text(shorten(txid, 8, 8)))
+        .child(icon(lucide::chevron_right(), 16., colors.text_secondary))
+}
+
+fn cassis_details(c: &CassisInfo, unit: Unit) -> Rect {
     let mut rows = Vec::new();
     if let Some(peer) = &c.peer {
         let key = if c.direction == Direction::Sent {
@@ -200,17 +257,116 @@ fn cassis_details(c: &CassisInfo, unit: crate::state::Unit) -> Rect {
     if c.fee_sat > 0 {
         rows.push(kv_row("Routing fee", format_amount(c.fee_sat as i64, unit)));
     }
+    if c.status == PaymentStatus::Pending && c.txid.is_none() && !c.refund {
+        rows.push(kv_row("Expires", format_time(c.expires_at as i64)));
+    }
     if let Some(error) = &c.error {
         rows.push(kv_row("Error", error.clone()));
     }
     rows.push(copyable_row("Payment hash", &c.payment_hash));
+    section("Cassis payment", self::rows(rows))
+}
 
-    let mut content = rect().width(Size::fill());
-    for (i, row) in rows.into_iter().enumerate() {
-        if i > 0 {
-            content = content.child(divider());
+/// The Ark transactions of the payment's HTLC: the lockup and its refund for a sent payment,
+/// the claim for a received one. The one shown is not linked to itself.
+fn htlc_details(c: &CassisInfo, shown: &str) -> Option<Rect> {
+    let mut list = Vec::new();
+    let linked = |title, txid: &String| {
+        if txid == shown {
+            kv_row(title, shorten(txid, 8, 8))
+        } else {
+            tx_row(title, txid)
         }
-        content = content.child(row);
+    };
+    match c.direction {
+        Direction::Sent => {
+            if let Some(txid) = &c.txid {
+                list.push(linked("Locked in", txid));
+            }
+            if c.htlc_pending {
+                list.push(kv_row(
+                    "State",
+                    if c.status == PaymentStatus::Failed {
+                        "Locked, to be taken back"
+                    } else {
+                        "Locked, waiting for the payee to claim it"
+                    },
+                ));
+                if let Some(at) = c.refund_at {
+                    list.push(kv_row("Refund opens", format_time(at as i64)));
+                }
+            } else if c.status == PaymentStatus::Done && c.txid.is_some() {
+                list.push(kv_row("State", "Claimed by the payee"));
+            }
+            if let Some(txid) = &c.refund_txid {
+                list.push(linked("Taken back in", txid));
+            }
+        }
+        Direction::Received => {
+            if let Some(txid) = &c.txid {
+                list.push(linked("Claimed in", txid));
+            }
+        }
     }
-    section("Cassis payment", content)
+    (!list.is_empty()).then(|| section("HTLC", rows(list)))
+}
+
+/// The hops a sent payment was routed over, and the one it failed at.
+fn route_details(c: &CassisInfo) -> Rect {
+    let list = c
+        .route
+        .iter()
+        .enumerate()
+        .map(|(i, hop)| {
+            let failed = c.failed_hop == u32::try_from(i).ok();
+            let node = shorten(&hop.node, 6, 6);
+            kv_row(
+                format!("{}. {} → {}", i + 1, hop.from, hop.to),
+                if failed {
+                    format!("failed · {node}")
+                } else {
+                    node
+                },
+            )
+        })
+        .chain(c.hop_error.clone().map(|e| kv_row("Hop error", e)))
+        .collect();
+    section("Route", rows(list))
+}
+
+/// The order flow the payment was made in, to reopen it.
+fn order_details(order: Order, mut pending_order: State<Option<FlowRequest>>) -> Rect {
+    let uri = CopUri::parse(&order.uri).ok();
+    let title = order
+        .name
+        .clone()
+        .or_else(|| uri.as_ref().map(|u| shorten(&u.endpoint, 8, 8)))
+        .unwrap_or_else(|| shorten(&order.uri, 12, 8));
+    rect()
+        .width(Size::fill())
+        .spacing(8.)
+        .child(section(
+            "Order",
+            rows(vec![
+                kv_row("Name", title),
+                kv_row("Last opened", format_relative(order.last_opened as i64)),
+                copyable_row("Address", &order.uri),
+            ]),
+        ))
+        .maybe_child(uri.map(|uri| {
+            let session = order.session.clone();
+            Button::new()
+                .cursor(CursorIcon::Pointer)
+                .expanded()
+                .width(Size::fill())
+                .outline()
+                .on_press(move |_| {
+                    pending_order.set(Some(FlowRequest {
+                        uri: uri.clone(),
+                        session: Some(session.clone()),
+                    }));
+                    let _ = RouterContext::get().push(Route::Order);
+                })
+                .child("Reopen the order")
+        }))
 }
