@@ -368,6 +368,24 @@ impl Cassis {
         })
     }
 
+    /// The latest invoice the wallet sent in the order flow `cop_session` that is neither paid nor
+    /// expired yet.
+    pub fn awaited_in(&self, cop_session: &str) -> Option<Payment> {
+        let now = unix_now();
+        self.0
+            .store
+            .payments()
+            .into_iter()
+            .filter(|p| {
+                p.direction == Direction::Received
+                    && p.status == PaymentStatus::Pending
+                    && p.settled_at.is_none()
+                    && p.expires_at > now
+                    && p.cop_session.as_deref() == Some(cop_session)
+            })
+            .max_by_key(|p| p.created_at)
+    }
+
     /// The sent payments whose HTLCs are locked, and neither claimed nor taken back yet.
     pub fn pending_htlcs(&self) -> Vec<Payment> {
         let mut pending: Vec<_> = self

@@ -116,6 +116,93 @@ enum Sheet {
     Message(Result<String, String>),
 }
 
+/// The order flow open now, with what the wallet shows over its page. The app holds it so the
+/// flow stays open while a payment made in it is looked at.
+#[derive(Clone, Copy)]
+pub struct OpenOrder {
+    flow: State<Option<Flow>>,
+    sheet: State<Option<Sheet>>,
+    unpaid: State<Option<Unpaid>>,
+    receiving: State<Option<Receiving>>,
+    about: State<Option<About>>,
+    /// The server no longer has the flow: its last screen, as the wallet saw it.
+    lost: State<Option<Snapshot>>,
+}
+
+#[derive(Clone)]
+struct Flow {
+    session: Rc<RefCell<CopSession>>,
+    saver: Rc<RefCell<Saver>>,
+}
+
+impl OpenOrder {
+    /// Opens the flow of `request` in place of the one held, unless it is that one.
+    fn open(mut self, request: FlowRequest, cassis: Option<&Cassis>) {
+        let held = self
+            .flow
+            .peek()
+            .as_ref()
+            .map(|f| f.session.borrow().session().to_string());
+        if request.session.is_some() && request.session == held {
+            return;
+        }
+        self.close(cassis);
+        // Back in a flow, the invoice it still waits to be paid.
+        let receiving = request
+            .session
+            .as_deref()
+            .zip(cassis)
+            .and_then(|(session, cassis)| cassis.awaited_in(session))
+            .map(|payment| Receiving {
+                payment_hash: payment.payment_hash,
+                amount_sat: payment.amount_sat,
+                expires_at: payment.expires_at,
+                status: ReceivingStatus::Waiting,
+            });
+        let session = CopSession::open(&crate::ark::runtime(), request.uri, request.session, None);
+        if let Some(cassis) = cassis {
+            remember(cassis, &session, None);
+        }
+        let session = Rc::new(RefCell::new(session));
+        let saver = Rc::new(RefCell::new(Saver {
+            session: session.clone(),
+            saved: None,
+            stopped: false,
+        }));
+        self.receiving.set(receiving);
+        self.flow.set(Some(Flow { session, saver }));
+    }
+
+    /// Ends the flow held, if there is one.
+    pub fn close(mut self, cassis: Option<&Cassis>) {
+        if self.flow.peek().is_none() {
+            return;
+        }
+        if let Some(flow) = self.flow.write().take() {
+            flow.saver.borrow_mut().save(cassis);
+        }
+        self.sheet.set(None);
+        self.unpaid.set(None);
+        self.receiving.set(None);
+        self.about.set(None);
+        self.lost.set(None);
+    }
+}
+
+/// Holds the open order flow for the screens below.
+pub fn use_open_order_provider() -> OpenOrder {
+    let order = OpenOrder {
+        flow: use_state(|| None),
+        sheet: use_state(|| None),
+        unpaid: use_state(|| None),
+        receiving: use_state(|| None),
+        about: use_state(|| None),
+        lost: use_state(|| None),
+    };
+    use_provide_context(move || order);
+    order
+}
+
 /// An order flow: the server's page, and the wallet's own screens for what it asks to be paid.
 #[derive(PartialEq)]
 pub struct OrderScreen;
@@ -139,36 +226,26 @@ impl Component for OrderScreen {
         }
         let wallet = use_wallet();
         let mut pending = use_pending_order();
-        let sheet = use_state(|| None::<Sheet>);
-        let unpaid = use_state(|| None::<Unpaid>);
-        let mut receiving = use_state(|| None::<Receiving>);
-        let mut about = use_state(|| None::<About>);
-        // The server no longer has the flow: its last screen, as the wallet saw it.
-        let lost = use_state(|| None::<Snapshot>);
+        let order = use_consume::<OpenOrder>();
+        let OpenOrder {
+            sheet,
+            unpaid,
+            mut receiving,
+            mut about,
+            lost,
+            ..
+        } = order;
         let skin = use_hook(CaskadeSkin::shared);
 
-        // The session lives as long as this screen: leaving it ends the flow.
-        let session = use_hook(move || {
-            let request = pending.write().take()?;
-            let session =
-                CopSession::open(&crate::ark::runtime(), request.uri, request.session, None);
-            if let Some(cassis) = wallet.peek_cassis() {
-                remember(&cassis, &session, None);
+        // The app holds the flow, which outlives this screen: the shell ends it once neither its
+        // page nor one of its payments shows.
+        let flow = use_hook(move || {
+            if let Some(request) = pending.write().take() {
+                order.open(request, wallet.peek_cassis().as_ref());
             }
-            Some(Rc::new(RefCell::new(session)))
+            order.flow.peek().clone()
         });
-        let saver = use_hook({
-            let session = session.clone();
-            move || {
-                session.map(|session| {
-                    Rc::new(RefCell::new(Saver {
-                        session,
-                        saved: None,
-                        stopped: false,
-                    }))
-                })
-            }
-        });
+        let (session, saver) = flow.map(|f| (f.session, f.saver)).unzip();
         use_drop({
             let saver = saver.clone();
             move || {
@@ -586,7 +663,7 @@ impl Component for ReceivingBar {
                     .cursor(CursorIcon::Pointer)
                     .filled()
                     .on_press(move |_| {
-                        let _ = RouterContext::get().replace(Route::Transaction {
+                        let _ = RouterContext::get().push(Route::Transaction {
                             txid: entry_id(&payment_hash),
                         });
                     })

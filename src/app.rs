@@ -4,7 +4,7 @@ use crate::{
     screens::*,
     state::Settings,
     ui::{ACCENT, Memos, icon, icon_badge, palette},
-    wallet::{Status, use_wallet_provider},
+    wallet::{Status, use_wallet, use_wallet_provider},
 };
 
 /// Extra breathing room under the nav tabs. On Android the system bar insets are
@@ -106,6 +106,15 @@ impl Component for Shell {
         let insets = crate::insets::use_insets();
         let width = Platform::get().current_window().root_size.read().width;
         let wide = width >= SIDEBAR_BREAKPOINT;
+        let wallet = use_wallet();
+        let order = use_open_order_provider();
+        // The order flow stays open while its page or one of its payments shows.
+        use_side_effect(move || {
+            let route = RouterContext::get().current::<Route>();
+            if !matches!(route, Route::Order | Route::Transaction { .. }) {
+                order.close(wallet.peek_cassis().as_ref());
+            }
+        });
 
         // The page keeps its place in the tree in both layouts: moving it would mount it anew
         // when the window crosses the breakpoint, and an open order would be lost.
