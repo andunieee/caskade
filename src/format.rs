@@ -23,6 +23,20 @@ pub fn format_amount(sat: i64, unit: Unit) -> String {
     }
 }
 
+/// Like [`format_amount`], down to the msat when there is a fraction of a sat.
+pub fn format_msat(msat: u64, unit: Unit) -> String {
+    let (sat, rest) = (msat / 1000, msat % 1000);
+    if rest == 0 {
+        return format_amount(sat as i64, unit);
+    }
+    let fraction = format!("{rest:03}");
+    let fraction = fraction.trim_end_matches('0');
+    match unit {
+        Unit::Sats => format!("{}.{fraction} sat", group_thousands(sat)),
+        Unit::Btc => format!("₿{}.{:08}{fraction}", sat / 100_000_000, sat % 100_000_000),
+    }
+}
+
 pub fn format_signed_amount(sat: i64, unit: Unit) -> String {
     let formatted = format_amount(sat, unit);
     if sat > 0 {
@@ -116,6 +130,21 @@ pub fn format_time(unix_secs: i64) -> String {
     }
 }
 
+/// A Cassis network as people know it: `arkade::ark.example.com` is "Arkade (ark.example.com)".
+pub fn network_name(id: &str) -> String {
+    let (kind, param) = id.split_once("::").unwrap_or((id, ""));
+    let mut chars = kind.chars();
+    let kind: String = chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
+    if param.is_empty() {
+        kind
+    } else {
+        format!("{kind} ({param})")
+    }
+}
+
 /// Shortens long identifiers to `abcdef…uvwxyz`.
 pub fn shorten(text: &str, head: usize, tail: usize) -> String {
     if text.chars().count() <= head + tail + 1 {
@@ -129,6 +158,24 @@ pub fn shorten(text: &str, head: usize, tail: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_msat() {
+        assert_eq!(format_msat(12_000, Unit::Sats), "12 sat");
+        assert_eq!(format_msat(1_234_500, Unit::Sats), "1,234.5 sat");
+        assert_eq!(format_msat(1, Unit::Sats), "0.001 sat");
+        assert_eq!(format_msat(1_500, Unit::Btc), "₿0.000000015");
+    }
+
+    #[test]
+    fn names_networks() {
+        assert_eq!(network_name("arkade"), "Arkade");
+        assert_eq!(network_name("arkade::mutinynet"), "Arkade (mutinynet)");
+        assert_eq!(
+            network_name("cashu::mint.example.com"),
+            "Cashu (mint.example.com)"
+        );
+    }
 
     #[test]
     fn parses_keypad_amounts() {

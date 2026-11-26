@@ -212,6 +212,12 @@ pub struct PaymentOffer {
     pub direct: bool,
 }
 
+impl PaymentOffer {
+    pub fn payment_hash(&self) -> String {
+        self.invoice.body.payment_hash.to_string()
+    }
+}
+
 impl PartialEq for PaymentOffer {
     fn eq(&self, other: &Self) -> bool {
         self.invoice.body.payment_hash == other.invoice.body.payment_hash
@@ -260,6 +266,15 @@ pub struct CassisInfo {
 }
 
 impl CassisInfo {
+    /// What each hop of the route charged, in msat.
+    pub fn hop_fees_msat(&self) -> Vec<u64> {
+        let amount_msat = self
+            .invoice
+            .as_ref()
+            .map_or(self.amount_sat * 1000, |i| i.0.body.amount_msat);
+        store::hop_fees_msat(&self.route, amount_msat)
+    }
+
     fn of(payment: &Payment, refund: bool) -> Self {
         Self {
             payment_hash: payment.payment_hash.clone(),
@@ -550,6 +565,7 @@ impl Cassis {
             let outcome = outcome.and_then(|report| {
                 let route = report.route.iter().map(route_hop).collect();
                 inner.store.update(&hash, |p| p.route = route);
+                name_routers(inner.store.clone(), hash.clone(), report.route.clone());
                 report.outcome.map(|_| ()).map_err(|failure| {
                     if let Some(hop) = &failure.hop {
                         inner.store.update(&hash, |p| {
@@ -667,6 +683,29 @@ impl Cassis {
     }
 }
 
+/// Notes the names the routers of a payment published, which can take a while to fetch, so the
+/// payment does not wait for them.
+fn name_routers(
+    store: Arc<Store>,
+    payment_hash: String,
+    route: Vec<cassis_core::routing::RouteAnnouncement>,
+) {
+    if route.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        let names = futures::future::join_all(route.iter().map(|hop| hop.name())).await;
+        if names.iter().all(Option::is_none) {
+            return;
+        }
+        store.update(&payment_hash, |p| {
+            for (hop, name) in p.route.iter_mut().zip(names) {
+                hop.name = name;
+            }
+        });
+    });
+}
+
 fn route_hop(hop: &cassis_core::routing::RouteAnnouncement) -> RouteHop {
     RouteHop {
         node: hop.node_pubkey.to_string(),
@@ -674,6 +713,7 @@ fn route_hop(hop: &cassis_core::routing::RouteAnnouncement) -> RouteHop {
         to: hop.to.0.clone(),
         fee_base_msat: hop.fee_base_msat,
         fee_ppm: hop.fee_ppm,
+        name: None,
     }
 }
 

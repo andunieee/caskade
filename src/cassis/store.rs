@@ -9,12 +9,12 @@ use std::{
 };
 
 use bitcoin::hashes::{Hash, sha256};
-use cassis_core::protocol::Invoice;
+use cassis_core::{XOnlyPubKey, protocol::Invoice, routing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::storage;
+use crate::{format::shorten, storage};
 
 /// How many of the latest transactions of the history, Ark and Cassis alike, keep the order flows
 /// they were paid in.
@@ -46,6 +46,33 @@ pub struct RouteHop {
     pub to: String,
     pub fee_base_msat: u64,
     pub fee_ppm: u64,
+    /// The name the router published, once it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl RouteHop {
+    /// The name the router published, or else the one made up from its key.
+    pub fn router_name(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| match self.node.parse::<XOnlyPubKey>() {
+                Ok(key) => routing::autoname(&key),
+                Err(_) => shorten(&self.node, 6, 6),
+            })
+    }
+}
+
+/// What each hop of `route` charged to carry `amount_msat` to the payee. A hop is paid on what it
+/// forwards, so this works back from the payee.
+pub fn hop_fees_msat(route: &[RouteHop], amount_msat: u64) -> Vec<u64> {
+    let mut forwarded = amount_msat;
+    let mut fees = vec![0; route.len()];
+    for (fee, hop) in fees.iter_mut().zip(route).rev() {
+        *fee = routing::fee_msat(hop.fee_base_msat, hop.fee_ppm, forwarded);
+        forwarded = forwarded.saturating_add(*fee);
+    }
+    fees
 }
 
 /// An invoice as the history keeps it. Invoices never change for a payment, so their hash is
@@ -501,6 +528,34 @@ fn move_before(uris: &mut Vec<KnownUri>, uri: &str, before: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hop(fee_base_msat: u64, fee_ppm: u64) -> RouteHop {
+        RouteHop {
+            node: "not a key".into(),
+            from: "arkade".into(),
+            to: "cashu::mint".into(),
+            fee_base_msat,
+            fee_ppm,
+            name: None,
+        }
+    }
+
+    #[test]
+    fn hops_are_paid_on_what_they_forward() {
+        // The last hop forwards 1,000,000 msat for 1,000 + 1,000; the first forwards 1,002,000
+        // for 500 + 2,004.
+        let route = [hop(500, 2_000), hop(1_000, 1_000)];
+        assert_eq!(hop_fees_msat(&route, 1_000_000), vec![2_504, 2_000]);
+        assert!(hop_fees_msat(&[], 1_000_000).is_empty());
+    }
+
+    #[test]
+    fn names_a_router_by_its_key_until_it_names_itself() {
+        let mut named = hop(0, 0);
+        assert_eq!(named.router_name(), "not a key");
+        named.name = Some("Coffee Router".into());
+        assert_eq!(named.router_name(), "Coffee Router");
+    }
 
     fn known(uri: &str, last_opened: u64) -> KnownUri {
         KnownUri {

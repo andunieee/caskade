@@ -856,6 +856,9 @@ impl Component for PayCard {
                         .text("Payment sent"),
                 )
                 .child(label().color(colors.text_secondary).text(amount))
+                .maybe_child((!offer.direct).then(|| PaymentRoute {
+                    payment_hash: offer.payment_hash(),
+                }))
                 .child(wide_button("Done").filled().on_press(close))
                 .into_element();
         }
@@ -911,6 +914,13 @@ impl Component for PayCard {
             .width(Size::fill())
             .spacing(14.)
             .maybe_child(status)
+            .maybe_child(
+                matches!(op.as_ref().map(|op| &op.state), Some(OpState::Failed(_))).then(|| {
+                    PaymentRoute {
+                        payment_hash: offer.payment_hash(),
+                    }
+                }),
+            )
             .child(
                 label()
                     .font_size(13.)
@@ -978,6 +988,48 @@ impl Component for PayCard {
                     .on_press(cancel),
             )
             .into_element()
+    }
+}
+
+/// The route a payment of the order page went over, once it has one. The routers' names come in
+/// after the payment.
+#[derive(PartialEq)]
+struct PaymentRoute {
+    payment_hash: String,
+}
+
+impl Component for PaymentRoute {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let unit = use_settings().read().unit;
+        let colors = palette();
+        let mut changed = use_state(|| 0u64);
+        use_future(move || async move {
+            let Some(cassis) = wallet.peek_cassis() else {
+                return;
+            };
+            let mut changes = cassis.watch_payments();
+            while changes.changed().await.is_ok() {
+                *changed.write() += 1;
+            }
+        });
+        let _ = changed.read();
+        let info = wallet
+            .cassis()
+            .and_then(|cassis| cassis.payment_entry(&self.payment_hash)?.cassis)
+            .filter(|c| !c.route.is_empty());
+        rect().width(Size::fill()).maybe_child(info.map(|c| {
+            rect()
+                .width(Size::fill())
+                .spacing(4.)
+                .child(
+                    label()
+                        .font_size(13.)
+                        .color(colors.text_secondary)
+                        .text("Route"),
+                )
+                .child(super::route_rows(&c, unit))
+        }))
     }
 }
 

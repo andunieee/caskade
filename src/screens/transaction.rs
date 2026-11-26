@@ -260,7 +260,7 @@ impl Component for TransactionScreen {
                         tx.cassis
                             .as_ref()
                             .filter(|c| !c.route.is_empty())
-                            .map(route_details),
+                            .map(|c| section("Route", route_rows(c, unit))),
                     )
                     .maybe_child(
                         tx.cassis
@@ -413,27 +413,56 @@ fn htlc_details(c: &CassisInfo, shown: &str) -> Option<Rect> {
     (!list.is_empty()).then(|| section("HTLC", rows(list)))
 }
 
-/// The hops a sent payment was routed over, and the one it failed at.
-fn route_details(c: &CassisInfo) -> Rect {
+/// The hops a sent payment was routed over, what each charged, and the one it failed at.
+pub fn route_rows(c: &CassisInfo, unit: Unit) -> Rect {
+    let colors = palette();
     let list = c
         .route
         .iter()
+        .zip(c.hop_fees_msat())
         .enumerate()
-        .map(|(i, hop)| {
+        .map(|(i, (hop, fee_msat))| {
             let failed = c.failed_hop == u32::try_from(i).ok();
-            let node = shorten(&hop.node, 6, 6);
-            kv_row(
-                format!("{}. {} → {}", i + 1, hop.from, hop.to),
-                if failed {
-                    format!("failed · {node}")
-                } else {
-                    node
-                },
-            )
+            let (outcome, color) = if failed {
+                ("Failed".to_string(), NEGATIVE)
+            } else {
+                (format_msat(fee_msat, unit), colors.text_primary)
+            };
+            rect()
+                .width(Size::fill())
+                .padding((10., 0.))
+                .spacing(2.)
+                .child(
+                    rect()
+                        .horizontal()
+                        .width(Size::fill())
+                        .spacing(12.)
+                        .cross_align(Alignment::center())
+                        .child(
+                            label()
+                                .width(Size::flex(1.))
+                                .max_lines(1)
+                                .text_overflow(TextOverflow::Ellipsis)
+                                .text(hop.router_name()),
+                        )
+                        .child(label().color(color).text(outcome)),
+                )
+                .child(
+                    label()
+                        .font_size(12.)
+                        .color(colors.text_secondary)
+                        .max_lines(1)
+                        .text_overflow(TextOverflow::Ellipsis)
+                        .text(format!(
+                            "{} → {}",
+                            network_name(&hop.from),
+                            network_name(&hop.to)
+                        )),
+                )
         })
         .chain(c.hop_error.clone().map(|e| kv_row("Hop error", e)))
         .collect();
-    section("Route", rows(list))
+    rows(list)
 }
 
 /// The order flow the payment was made in, to reopen it.
