@@ -431,20 +431,6 @@ impl Component for BalanceCard {
             )
             .color(Color::WHITE)
             .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .content(Content::flex())
-                    .cross_align(Alignment::center())
-                    .child(
-                        label()
-                            .width(Size::flex(1.))
-                            .font_size(14.)
-                            .color(Color::from_af32rgb(0.85, 255, 255, 255))
-                            .text("Ark balance"),
-                    ),
-            )
-            .child(
                 label()
                     .font_size(34.)
                     .font_weight(FontWeight::BOLD)
