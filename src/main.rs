@@ -14,7 +14,10 @@ fn main() {
             WindowConfig::new(caskade::app)
                 .with_title(title)
                 .with_app_id(app_id)
-                .with_size(420., 820.),
+                .with_size(420., 820.)
+                .with_icon(LaunchConfig::window_icon(include_bytes!(
+                    "../packaging/icons/256.png"
+                ))),
         ),
     )
 }
