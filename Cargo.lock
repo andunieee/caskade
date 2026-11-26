@@ -1491,7 +1491,6 @@ dependencies = [
 [[package]]
 name = "cassis-arkade"
 version = "0.1.0"
-source = "git+https://github.com/andunieee/cassis?rev=1b371241c2d69644e310d176c27336eaacb42d5a#1b371241c2d69644e310d176c27336eaacb42d5a"
 dependencies = [
  "ark-bdk-wallet",
  "ark-client",
@@ -1510,7 +1509,6 @@ dependencies = [
 [[package]]
 name = "cassis-core"
 version = "0.1.0"
-source = "git+https://github.com/andunieee/cassis?rev=1b371241c2d69644e310d176c27336eaacb42d5a#1b371241c2d69644e310d176c27336eaacb42d5a"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1540,7 +1538,6 @@ dependencies = [
 [[package]]
 name = "cassis-networks"
 version = "0.1.0"
-source = "git+https://github.com/andunieee/cassis?rev=1b371241c2d69644e310d176c27336eaacb42d5a#1b371241c2d69644e310d176c27336eaacb42d5a"
 dependencies = [
  "cassis-arkade",
  "cassis-core",
@@ -1550,7 +1547,6 @@ dependencies = [
 [[package]]
 name = "cassis-wallet"
 version = "0.1.0"
-source = "git+https://github.com/andunieee/cassis?rev=1b371241c2d69644e310d176c27336eaacb42d5a#1b371241c2d69644e310d176c27336eaacb42d5a"
 dependencies = [
  "async-trait",
  "cassis-core",

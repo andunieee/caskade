@@ -182,6 +182,7 @@ impl Releaser {
             route: Vec::new(),
             failed_hop: None,
             hop_error: None,
+            failed_hops: Vec::new(),
         });
     }
 }

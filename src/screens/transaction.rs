@@ -436,6 +436,7 @@ pub fn route_rows(c: &CassisInfo, unit: Unit) -> Rect {
                     rect()
                         .horizontal()
                         .width(Size::fill())
+                        .content(Content::flex())
                         .spacing(12.)
                         .cross_align(Alignment::center())
                         .child(
@@ -445,7 +446,7 @@ pub fn route_rows(c: &CassisInfo, unit: Unit) -> Rect {
                                 .text_overflow(TextOverflow::Ellipsis)
                                 .text(hop.router_name()),
                         )
-                        .child(label().color(color).text(outcome)),
+                        .child(label().max_lines(1).color(color).text(outcome)),
                 )
                 .child(
                     label()

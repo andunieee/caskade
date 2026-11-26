@@ -9,7 +9,7 @@ use futures::future::{Either, select};
 use crate::{
     app::Route,
     cassis::{
-        Cassis, PaymentNotes, PaymentOffer, entry_id,
+        Cassis, PaymentNotes, PaymentOffer, RouteOption, entry_id,
         store::{KnownUri, Order, Snapshot},
     },
     format::*,
@@ -751,7 +751,7 @@ impl Component for SheetView {
         let card = rect()
             .vertical()
             .width(Size::fill())
-            .max_width(Size::px(440.))
+            .max_width(Size::px(640.))
             .padding(20.)
             .spacing(14.)
             .corner_radius(20.)
@@ -814,8 +814,19 @@ impl Component for PayCard {
         let mut unpaid = self.unpaid;
         let offer = self.offer.clone();
 
+        // The route to pay over, picked among the others after a failed attempt.
+        let chosen = use_state(|| None::<RouteOption>);
+
         let op = wallet.operation().filter(|op| Some(op.id) == my_op());
         let running = op.as_ref().is_some_and(|op| op.state == OpState::Running);
+        let failed = matches!(op.as_ref().map(|op| &op.state), Some(OpState::Failed(_)));
+        // An attempt that locked coins cannot be followed by another: the payee could still claim
+        // the first one.
+        let locked = failed
+            && wallet
+                .cassis()
+                .and_then(|cassis| cassis.payment_entry(&offer.payment_hash())?.cassis)
+                .is_some_and(|c| c.txid.is_some());
         let spendable = wallet.snapshot().map(|s| s.spendable_sat()).unwrap_or(0);
         let enough = spendable >= offer.amount_sat;
         let amount = format_amount(offer.amount_sat as i64, unit);
@@ -877,8 +888,9 @@ impl Component for PayCard {
                 };
                 let (offer, notes) = (offer.clone(), notes.clone());
                 let relays = settings.read().relays.clone();
+                let route = chosen.peek().clone();
                 match wallet.run(OpKind::Cassis, move |_| async move {
-                    cassis.pay(&offer, notes, relays).await
+                    cassis.pay(&offer, notes, relays, route).await
                 }) {
                     Some(id) => {
                         start_error.set(None);
@@ -914,13 +926,14 @@ impl Component for PayCard {
             .width(Size::fill())
             .spacing(14.)
             .maybe_child(status)
-            .maybe_child(
-                matches!(op.as_ref().map(|op| &op.state), Some(OpState::Failed(_))).then(|| {
-                    PaymentRoute {
-                        payment_hash: offer.payment_hash(),
-                    }
-                }),
-            )
+            .maybe_child(failed.then(|| PaymentRoute {
+                payment_hash: offer.payment_hash(),
+            }))
+            .maybe_child((failed && !locked && !offer.direct).then(|| RouteChoice {
+                offer: offer.clone(),
+                chosen,
+                retry: true,
+            }))
             .child(
                 label()
                     .font_size(13.)
@@ -949,16 +962,18 @@ impl Component for PayCard {
                     .child(kv_row("To", shorten(&offer.payee, 8, 8)))
                     .maybe_child(offer.description.clone().map(|d| kv_row("For", d)))
                     .maybe_child(self.memo.clone().map(|m| kv_row("Note", m)))
-                    .child(kv_row(
-                        "Route",
-                        if offer.direct {
-                            "Direct, on this Ark server"
-                        } else {
-                            "Through Cassis routers"
-                        },
-                    ))
+                    .maybe_child(
+                        offer
+                            .direct
+                            .then(|| kv_row("Route", "Direct, on this Ark server")),
+                    )
                     .child(kv_row("Expires", format_time(offer.expires_at as i64))),
             )
+            .maybe_child((!offer.direct && !failed && !running).then(|| RouteChoice {
+                offer: offer.clone(),
+                chosen,
+                retry: false,
+            }))
             .maybe_child((!enough && !running).then(|| {
                 banner(
                     format!(
@@ -970,10 +985,16 @@ impl Component for PayCard {
             }))
             .maybe_child(start_error.read().clone().map(|e| banner(e, NEGATIVE)))
             .child(
-                wide_button(if running { "Paying…" } else { "Pay" })
-                    .filled()
-                    .enabled(enough && !running && !wallet.busy())
-                    .on_press(pay),
+                wide_button(if running {
+                    "Paying…"
+                } else if failed {
+                    "Retry"
+                } else {
+                    "Pay"
+                })
+                .filled()
+                .enabled(enough && !running && !locked && !wallet.busy())
+                .on_press(pay),
             )
             .child(
                 wide_button("Not now")
@@ -988,6 +1009,137 @@ impl Component for PayCard {
                     .on_press(cancel),
             )
             .into_element()
+    }
+}
+
+/// The routes an invoice can be paid over, to pick one from; after a failed attempt, the ones
+/// around the hops it failed at. The cheapest is picked to start with.
+#[derive(PartialEq)]
+struct RouteChoice {
+    offer: PaymentOffer,
+    chosen: State<Option<RouteOption>>,
+    /// An earlier attempt failed.
+    retry: bool,
+}
+
+impl Component for RouteChoice {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let settings = use_settings();
+        let unit = settings.read().unit;
+        let colors = palette();
+        let mut chosen = self.chosen;
+        let mut found = use_state(|| None::<Result<Vec<RouteOption>, String>>);
+        let offer = self.offer.clone();
+        use_future(move || {
+            let offer = offer.clone();
+            async move {
+                let Some(cassis) = wallet.peek_cassis() else {
+                    return;
+                };
+                let relays = settings.peek().relays.clone();
+                let routes = cassis.routes(&offer, relays, 3).await;
+                chosen.set(routes.as_ref().ok().and_then(|r| r.first().cloned()));
+                found.set(Some(routes));
+            }
+        });
+
+        let content: Element = match &*found.read() {
+            None => label()
+                .color(colors.text_secondary)
+                .text(if self.retry {
+                    "Looking for other routes…"
+                } else {
+                    "Looking for routes…"
+                })
+                .into(),
+            Some(Err(error)) => label()
+                .color(colors.text_secondary)
+                .text(if self.retry {
+                    format!("No other route: {error}")
+                } else {
+                    format!("No route: {error}")
+                })
+                .into(),
+            Some(Ok(routes)) => {
+                let mut list = rect().width(Size::fill()).spacing(4.);
+                for option in routes {
+                    let selected = chosen.read().as_ref() == Some(option);
+                    let routers = option
+                        .hops
+                        .iter()
+                        .map(|hop| hop.router_name())
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    let networks = option
+                        .hops
+                        .first()
+                        .map(|hop| network_name(&hop.from))
+                        .into_iter()
+                        .chain(option.hops.iter().map(|hop| network_name(&hop.to)))
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    let pick = option.clone();
+                    list = list.child(
+                        rect()
+                            .width(Size::fill())
+                            .padding((8., 10.))
+                            .spacing(2.)
+                            .corner_radius(10.)
+                            .background(if selected {
+                                ACCENT.with_a(40)
+                            } else {
+                                Color::TRANSPARENT
+                            })
+                            .cursor(CursorIcon::Pointer)
+                            .on_press(move |_| chosen.set(Some(pick.clone())))
+                            .child(
+                                rect()
+                                    .horizontal()
+                                    .width(Size::fill())
+                                    .content(Content::flex())
+                                    .spacing(12.)
+                                    .cross_align(Alignment::center())
+                                    .child(
+                                        label()
+                                            .width(Size::flex(1.))
+                                            .max_lines(1)
+                                            .text_overflow(TextOverflow::Ellipsis)
+                                            .text(routers),
+                                    )
+                                    .child(
+                                        label()
+                                            .max_lines(1)
+                                            .text(format_msat(option.fee_msat, unit)),
+                                    ),
+                            )
+                            .child(
+                                label()
+                                    .font_size(12.)
+                                    .color(colors.text_secondary)
+                                    .max_lines(1)
+                                    .text_overflow(TextOverflow::Ellipsis)
+                                    .text(networks),
+                            ),
+                    );
+                }
+                list.into()
+            }
+        };
+        rect()
+            .width(Size::fill())
+            .spacing(4.)
+            .child(
+                label()
+                    .font_size(13.)
+                    .color(colors.text_secondary)
+                    .text(if self.retry {
+                        "Try again over"
+                    } else {
+                        "Route"
+                    }),
+            )
+            .child(content)
     }
 }
 

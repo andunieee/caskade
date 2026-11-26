@@ -46,9 +46,9 @@ freya-cop = "0.2.1"
 iroh = "1.0.3"
 hypereffect = "0.7.0"
 base64 = "0.22"
-cassis-core = { git = "https://github.com/andunieee/cassis", rev = "1b371241c2d69644e310d176c27336eaacb42d5a" }
-cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "1b371241c2d69644e310d176c27336eaacb42d5a", features = ["arkade"] }
-cassis-wallet = { git = "https://github.com/andunieee/cassis", rev = "1b371241c2d69644e310d176c27336eaacb42d5a", default-features = false, features = ["arkade"] }
+cassis-core = { path = "../cassis/cassis-core" }
+cassis-networks = { path = "../cassis/cassis-networks", features = ["arkade"] }
+cassis-wallet = { path = "../cassis/cassis-wallet", default-features = false, features = ["arkade"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 lowercase-hex = "0.1"

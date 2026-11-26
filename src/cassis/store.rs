@@ -52,13 +52,19 @@ pub struct RouteHop {
 }
 
 impl RouteHop {
+    /// The router's key. Earlier versions kept it as `<pk=hex>`.
+    pub fn router_key(&self) -> Option<XOnlyPubKey> {
+        let hex = self.node.trim_start_matches("<pk=").trim_end_matches('>');
+        hex.parse().ok()
+    }
+
     /// The name the router published, or else the one made up from its key.
     pub fn router_name(&self) -> String {
         self.name
             .clone()
-            .unwrap_or_else(|| match self.node.parse::<XOnlyPubKey>() {
-                Ok(key) => routing::autoname(&key),
-                Err(_) => shorten(&self.node, 6, 6),
+            .unwrap_or_else(|| match self.router_key() {
+                Some(key) => routing::autoname(&key),
+                None => shorten(&self.node, 6, 6),
             })
     }
 }
@@ -128,6 +134,9 @@ pub struct Payment {
     /// What the failed hop did.
     #[serde(default)]
     pub hop_error: Option<String>,
+    /// The hops attempts to pay it failed at, which the next attempt routes around.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_hops: Vec<RouteHop>,
 }
 
 impl Payment {
@@ -555,6 +564,17 @@ mod tests {
         assert_eq!(named.router_name(), "not a key");
         named.name = Some("Coffee Router".into());
         assert_eq!(named.router_name(), "Coffee Router");
+        // The generator's x coordinate, a valid key.
+        let g = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let key: XOnlyPubKey = g.parse().unwrap();
+        let mut old = RouteHop {
+            node: format!("<pk={g}>"),
+            ..hop(0, 0)
+        };
+        assert_eq!(old.router_key(), Some(key));
+        old.node = g.into();
+        assert_eq!(old.router_key(), Some(key));
+        assert_eq!(old.router_name(), routing::autoname(&key));
     }
 
     fn known(uri: &str, last_opened: u64) -> KnownUri {
