@@ -28,7 +28,6 @@ async-io = "2"
 log = "0.4"
 ark-client = { version = "0.12.1", features = ["sqlite"] }
 ark-core = "0.12.1"
-ark-bdk-wallet = "0.12.1"
 bitcoin = "0.32.7"
 esplora-client = { version = "0.12", default-features = false, features = ["async", "async-https", "tokio"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "default-tls"] }

@@ -11,7 +11,6 @@ use std::{
     time::Duration,
 };
 
-use ark_bdk_wallet::Wallet as BdkWallet;
 use ark_client::{
     Bip32KeyProvider, Blockchain, ContractStore, Error, GetVtxosRequestFilter, InMemorySwapStorage,
     OfflineClient, OfflineClientConfig, SpendStatus, SqliteContractStore, TxStatus,
@@ -40,7 +39,7 @@ use bitcoin::{
 use futures::StreamExt;
 use rand::{SeedableRng, rngs::StdRng};
 
-use crate::{state::Network, storage};
+use crate::{onchain::SingleKeyWallet, state::Network, storage};
 
 /// rustls cannot pick a process-level `CryptoProvider` automatically when more than one provider
 /// feature is enabled. That is the case here: reqwest turns on `ring` while rustls' default
@@ -113,7 +112,7 @@ fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
-pub(crate) type ArkClient = ark_client::Client<Esplora, BdkWallet, InMemorySwapStorage>;
+pub(crate) type ArkClient = ark_client::Client<Esplora, SingleKeyWallet, InMemorySwapStorage>;
 
 /// Tags the derivation of the key Cassis HTLCs are claimed and refunded with.
 const HTLC_KEY_TAG: &[u8] = b"caskade/cassis-htlc";
@@ -132,7 +131,7 @@ pub struct Backend(Arc<Inner>);
 struct Inner {
     client: ArkClient,
     esplora: Arc<Esplora>,
-    onchain: Arc<BdkWallet>,
+    onchain: Arc<SingleKeyWallet>,
     xpriv: Xpriv,
     network: bitcoin::Network,
 }
@@ -178,8 +177,7 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
         }
 
         let esplora = Arc::new(Esplora::new(&config.esplora)?);
-        let onchain =
-            Arc::new(BdkWallet::new_from_xpriv(xpriv, network, &config.esplora).map_err(describe)?);
+        let onchain = Arc::new(SingleKeyWallet::new(xpriv, network, esplora.clone()));
         let client_config = OfflineClientConfig {
             ark_server_url: config.ark_server,
             ..Default::default()
@@ -858,8 +856,6 @@ impl Backend {
         on_runtime(async move {
             let wallet = &inner.onchain;
             wallet.sync().await.map_err(describe)?;
-            let balance = wallet.balance().map_err(describe)?;
-            let balance = balance.confirmed + balance.trusted_pending + balance.untrusted_pending;
             let destination = inner
                 .client
                 .get_boarding_address()
@@ -868,27 +864,7 @@ impl Backend {
             let rate = inner.esplora.get_fee_rate().await.unwrap_or(1.0).max(1.0);
             let fee_rate =
                 FeeRate::from_sat_per_vb((rate.ceil() as u64).max(1)).ok_or("Invalid fee rate")?;
-
-            // Build once to learn the fee, then again so the change disappears into it.
-            let guess = Amount::from_sat((rate * 500.).ceil() as u64);
-            let first = wallet
-                .prepare_send_to_address(
-                    destination.clone(),
-                    balance
-                        .checked_sub(guess)
-                        .ok_or("Balance is too small to move")?,
-                    fee_rate,
-                )
-                .map_err(describe)?;
-            let fee = first.fee().map_err(describe)?;
-            let amount = balance
-                .checked_sub(fee)
-                .ok_or("Balance is too small to move")?;
-            let mut psbt = wallet
-                .prepare_send_to_address(destination, amount, fee_rate)
-                .map_err(describe)?;
-            wallet.sign(&mut psbt).map_err(describe)?;
-            let tx = psbt.extract_tx().map_err(describe)?;
+            let tx = wallet.sweep(&destination, fee_rate)?;
             let txid = tx.compute_txid();
             inner.esplora.broadcast(&tx).await.map_err(describe)?;
             Ok(txid.to_string())
@@ -1473,11 +1449,22 @@ pub struct Esplora {
 }
 
 impl Esplora {
-    fn new(url: &str) -> Result<Self, String> {
+    pub(crate) fn new(url: &str) -> Result<Self, String> {
         let client = esplora_client::Builder::new(url)
             .build_async()
             .map_err(describe)?;
         Ok(Self { client })
+    }
+
+    /// Unspent outputs locked to `script`, mempool included.
+    pub(crate) async fn utxos(
+        &self,
+        script: &bitcoin::Script,
+    ) -> Result<Vec<esplora_client::Utxo>, String> {
+        self.client
+            .get_scripthash_utxos(script)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     async fn tx_state(&self, txid: &Txid) -> Result<TxState, String> {

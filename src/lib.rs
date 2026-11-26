@@ -7,6 +7,7 @@ mod format;
 mod frozen;
 mod icons;
 mod insets;
+mod onchain;
 mod price;
 #[cfg(any(target_os = "android", test))]
 mod qr;
