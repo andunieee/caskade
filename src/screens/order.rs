@@ -275,7 +275,11 @@ impl Component for OrderScreen {
                     .read()
                     .clone()
                     .filter(|_| sheet.read().is_none())
-                    .map(|u| UnpaidBar { unpaid: u, sheet }),
+                    .map(|u| UnpaidBar {
+                        unpaid: u,
+                        sheet,
+                        dismiss: unpaid,
+                    }),
             )
             .maybe_child(sheet.read().clone().map(|s| {
                 SheetView {
@@ -460,6 +464,7 @@ fn overlay(content: impl Into<Element>) -> Rect {
 struct UnpaidBar {
     unpaid: Unpaid,
     sheet: State<Option<Sheet>>,
+    dismiss: State<Option<Unpaid>>,
 }
 
 impl Component for UnpaidBar {
@@ -467,6 +472,7 @@ impl Component for UnpaidBar {
         let unit = use_settings().read().unit;
         let colors = palette();
         let mut sheet = self.sheet;
+        let mut dismiss = self.dismiss;
         let Unpaid { offer, memo } = self.unpaid.clone();
         rect()
             .layer(Layer::Overlay)
@@ -502,6 +508,15 @@ impl Component for UnpaidBar {
                         }))
                     })
                     .child("Pay"),
+            )
+            .child(
+                rect()
+                    .padding(6.)
+                    .corner_radius(99.)
+                    .background(colors.surface_secondary)
+                    .cursor(CursorIcon::Pointer)
+                    .on_press(move |_| dismiss.set(None))
+                    .child(icon(lucide::x(), 18., colors.text_primary)),
             )
     }
 }
@@ -615,6 +630,14 @@ impl Component for PayCard {
             if let Some(id) = my_op() {
                 wallet.dismiss_operation(id);
             }
+            state.set(None);
+        };
+        // Drops the invoice too, so the bar to pay it later does not show.
+        let cancel = move |_| {
+            if let Some(id) = my_op() {
+                wallet.dismiss_operation(id);
+            }
+            unpaid.set(None);
             state.set(None);
         };
 
@@ -738,6 +761,12 @@ impl Component for PayCard {
                     .flat()
                     .enabled(!running)
                     .on_press(close),
+            )
+            .child(
+                wide_button("Cancel")
+                    .flat()
+                    .enabled(!running)
+                    .on_press(cancel),
             )
             .into_element()
     }
