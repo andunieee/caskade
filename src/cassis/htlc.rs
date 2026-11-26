@@ -477,7 +477,12 @@ impl HtlcReceiver for ArkHtlcs {
             Ok(txid) => txid.to_string(),
             // An earlier attempt whose answer was lost claimed it.
             Err(error) => match self.revealed(&script).await {
-                Ok(Some(Some(revealed))) if revealed == preimage => return Ok(()),
+                Ok(Some(Some(revealed))) if revealed == preimage => {
+                    self.store.update(&htlc.payment_hash.to_string(), |p| {
+                        p.settled_at.get_or_insert_with(unix_now);
+                    });
+                    return Ok(());
+                }
                 _ => return Err(error),
             },
         };

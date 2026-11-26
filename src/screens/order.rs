@@ -1,9 +1,10 @@
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, pin::pin, rc::Rc, time::Duration};
 
 use freya::{icons::lucide, prelude::*, router::RouterContext};
 use freya_cop::{
     CopEvent, CopSession, CopUri, CopView, InvoiceOffer, InvoiceRequest, Mode, SESSION_NOT_FOUND,
 };
+use futures::future::{Either, select};
 
 use crate::{
     app::Route,
@@ -85,6 +86,22 @@ struct Unpaid {
     memo: Option<String>,
 }
 
+/// An invoice the wallet sent for what the server offers, followed until it is paid.
+#[derive(Clone, PartialEq)]
+struct Receiving {
+    payment_hash: String,
+    amount_sat: u64,
+    expires_at: u64,
+    status: ReceivingStatus,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ReceivingStatus {
+    Waiting,
+    Paid,
+    Expired,
+}
+
 /// What the wallet asks the payer, over the page.
 #[derive(Clone, PartialEq)]
 enum Sheet {
@@ -124,6 +141,7 @@ impl Component for OrderScreen {
         let mut pending = use_pending_order();
         let sheet = use_state(|| None::<Sheet>);
         let unpaid = use_state(|| None::<Unpaid>);
+        let mut receiving = use_state(|| None::<Receiving>);
         let mut about = use_state(|| None::<About>);
         // The server no longer has the flow: its last screen, as the wallet saw it.
         let lost = use_state(|| None::<Snapshot>);
@@ -194,6 +212,44 @@ impl Component for OrderScreen {
                         saver.borrow_mut().save(cassis.as_ref());
                         async_io::Timer::after(Duration::from_millis(500)).await;
                     }
+                }
+            }
+        });
+        // The invoice the wallet sent is paid once the node has claimed the payment, which the
+        // store is told of. Reading the invoice here starts the wait over for each one sent.
+        use_future(move || {
+            let waiting = receiving
+                .read()
+                .clone()
+                .filter(|r| r.status == ReceivingStatus::Waiting);
+            async move {
+                let (Some(r), Some(cassis)) = (waiting, wallet.peek_cassis()) else {
+                    return;
+                };
+                let mut changes = cassis.watch_payments();
+                let left = r
+                    .expires_at
+                    .saturating_sub(jiff::Timestamp::now().as_second() as u64);
+                let mut expired = async_io::Timer::after(Duration::from_secs(left));
+                let status = loop {
+                    if cassis.is_settled(&r.payment_hash) {
+                        break ReceivingStatus::Paid;
+                    }
+                    match select(pin!(changes.changed()), &mut expired).await {
+                        Either::Left((Ok(()), _)) => {}
+                        Either::Left((Err(_), _)) => return,
+                        Either::Right(_) => break ReceivingStatus::Expired,
+                    }
+                };
+                if let Some(now) = receiving
+                    .write()
+                    .as_mut()
+                    .filter(|now| now.payment_hash == r.payment_hash)
+                {
+                    now.status = status;
+                }
+                if status == ReceivingStatus::Paid {
+                    wallet.refresh().await;
                 }
             }
         });
@@ -270,22 +326,28 @@ impl Component for OrderScreen {
         rect()
             .expanded()
             .child(order_page(name.clone(), &endpoint, via_relay, page))
-            .maybe_child(
-                unpaid
-                    .read()
-                    .clone()
-                    .filter(|_| sheet.read().is_none())
-                    .map(|u| UnpaidBar {
+            .maybe_child(sheet.read().is_none().then(|| {
+                rect()
+                    .layer(Layer::Overlay)
+                    .position(Position::new_absolute().bottom(16.).left(16.).right(16.))
+                    .width(Size::func(|ctx| Some(ctx.parent - 32.)))
+                    .spacing(8.)
+                    .maybe_child(receiving.read().clone().map(|r| ReceivingBar {
+                        receiving: r,
+                        dismiss: receiving,
+                    }))
+                    .maybe_child(unpaid.read().clone().map(|u| UnpaidBar {
                         unpaid: u,
                         sheet,
                         dismiss: unpaid,
-                    }),
-            )
+                    }))
+            }))
             .maybe_child(sheet.read().clone().map(|s| {
                 SheetView {
                     sheet: s,
                     state: sheet,
                     unpaid,
+                    receiving,
                     session: session.clone(),
                     peer: name,
                 }
@@ -453,6 +515,87 @@ fn overlay(content: impl Into<Element>) -> Rect {
         .child(content)
 }
 
+/// A bar over the bottom of the page, for what the order is waiting on.
+fn bar(colors: &ColorsSheet) -> Rect {
+    rect()
+        .width(Size::fill())
+        .horizontal()
+        .content(Content::flex())
+        .cross_align(Alignment::center())
+        .padding((12., 16.))
+        .spacing(12.)
+        .corner_radius(16.)
+        .background(colors.surface_primary)
+        .shadow(Shadow::new().blur(16.).color(Color::BLACK.with_a(60)))
+}
+
+fn dismiss_button(colors: &ColorsSheet, mut dismiss: impl FnMut() + 'static) -> Rect {
+    rect()
+        .padding(6.)
+        .corner_radius(99.)
+        .background(colors.surface_secondary)
+        .cursor(CursorIcon::Pointer)
+        .on_press(move |_| dismiss())
+        .child(icon(lucide::x(), 18., colors.text_primary))
+}
+
+/// The invoice the wallet sent for what the server offers: whether it is paid yet, and the way
+/// to its payment.
+#[derive(PartialEq)]
+struct ReceivingBar {
+    receiving: Receiving,
+    dismiss: State<Option<Receiving>>,
+}
+
+impl Component for ReceivingBar {
+    fn render(&self) -> impl IntoElement {
+        let unit = use_settings().read().unit;
+        let colors = palette();
+        let mut dismiss = self.dismiss;
+        let Receiving {
+            payment_hash,
+            amount_sat,
+            status,
+            ..
+        } = self.receiving.clone();
+        let amount = format_amount(amount_sat as i64, unit);
+        let (glyph, color, text) = match status {
+            ReceivingStatus::Waiting => (lucide::loader(), ACCENT, format!("Waiting for {amount}")),
+            ReceivingStatus::Paid => (
+                lucide::circle_check(),
+                POSITIVE,
+                format!("{amount} received"),
+            ),
+            ReceivingStatus::Expired => (
+                lucide::circle_alert(),
+                NEGATIVE,
+                format!("Invoice for {amount} expired"),
+            ),
+        };
+        bar(&colors)
+            .child(icon(glyph, 20., color))
+            .child(
+                label()
+                    .width(Size::flex(1.))
+                    .max_lines(1)
+                    .text_overflow(TextOverflow::Ellipsis)
+                    .text(text),
+            )
+            .child(
+                Button::new()
+                    .cursor(CursorIcon::Pointer)
+                    .filled()
+                    .on_press(move |_| {
+                        let _ = RouterContext::get().replace(Route::Transaction {
+                            txid: entry_id(&payment_hash),
+                        });
+                    })
+                    .child("View"),
+            )
+            .child(dismiss_button(&colors, move || dismiss.set(None)))
+    }
+}
+
 /// The invoice the payer put off, to pay it after all.
 #[derive(PartialEq)]
 struct UnpaidBar {
@@ -468,18 +611,7 @@ impl Component for UnpaidBar {
         let mut sheet = self.sheet;
         let mut dismiss = self.dismiss;
         let Unpaid { offer, memo } = self.unpaid.clone();
-        rect()
-            .layer(Layer::Overlay)
-            .position(Position::new_absolute().bottom(16.).left(16.).right(16.))
-            .width(Size::func(|ctx| Some(ctx.parent - 32.)))
-            .horizontal()
-            .content(Content::flex())
-            .cross_align(Alignment::center())
-            .padding((12., 16.))
-            .spacing(12.)
-            .corner_radius(16.)
-            .background(colors.surface_primary)
-            .shadow(Shadow::new().blur(16.).color(Color::BLACK.with_a(60)))
+        bar(&colors)
             .child(icon(lucide::receipt(), 20., ACCENT))
             .child(
                 label()
@@ -503,15 +635,7 @@ impl Component for UnpaidBar {
                     })
                     .child("Pay"),
             )
-            .child(
-                rect()
-                    .padding(6.)
-                    .corner_radius(99.)
-                    .background(colors.surface_secondary)
-                    .cursor(CursorIcon::Pointer)
-                    .on_press(move |_| dismiss.set(None))
-                    .child(icon(lucide::x(), 18., colors.text_primary)),
-            )
+            .child(dismiss_button(&colors, move || dismiss.set(None)))
     }
 }
 
@@ -527,6 +651,7 @@ struct SheetView {
     sheet: Sheet,
     state: State<Option<Sheet>>,
     unpaid: State<Option<Unpaid>>,
+    receiving: State<Option<Receiving>>,
     session: Rc<RefCell<CopSession>>,
     peer: Option<String>,
 }
@@ -536,6 +661,7 @@ impl PartialEq for SheetView {
         self.sheet == other.sheet
             && self.state == other.state
             && self.unpaid == other.unpaid
+            && self.receiving == other.receiving
             && Rc::ptr_eq(&self.session, &other.session)
             && self.peer == other.peer
     }
@@ -566,6 +692,7 @@ impl Component for SheetView {
             Sheet::Receive { request } => overlay(card.child(ReceiveCard {
                 request: request.clone(),
                 state,
+                receiving: self.receiving,
                 session: self.session.clone(),
                 peer: self.peer.clone(),
             })),
@@ -781,6 +908,7 @@ impl Component for PayCard {
 struct ReceiveCard {
     request: InvoiceRequest,
     state: State<Option<Sheet>>,
+    receiving: State<Option<Receiving>>,
     session: Rc<RefCell<CopSession>>,
     peer: Option<String>,
 }
@@ -789,6 +917,7 @@ impl PartialEq for ReceiveCard {
     fn eq(&self, other: &Self) -> bool {
         self.request == other.request
             && self.state == other.state
+            && self.receiving == other.receiving
             && Rc::ptr_eq(&self.session, &other.session)
             && self.peer == other.peer
     }
@@ -801,6 +930,7 @@ impl Component for ReceiveCard {
         let colors = palette();
         let mut busy = use_state(|| false);
         let mut state = self.state;
+        let mut receiving = self.receiving;
         let request = self.request.clone();
         let amount = format_amount(request.amount_sat as i64, unit);
 
@@ -829,11 +959,17 @@ impl Component for ReceiveCard {
                         Ok((invoice, payment_hash)) => {
                             session.borrow_mut().send_invoice(invoice);
                             state.set(None);
-                            let _ = RouterContext::get().replace(Route::Transaction {
-                                txid: entry_id(&payment_hash),
-                            });
-                            // The page shows the payment from the store meanwhile; refresh to
-                            // bring the balance and the history up to date.
+                            let expires_at = cassis
+                                .payment_entry(&payment_hash)
+                                .and_then(|e| e.cassis)
+                                .map_or(u64::MAX, |c| c.expires_at);
+                            receiving.set(Some(Receiving {
+                                payment_hash,
+                                amount_sat: request.amount_sat,
+                                expires_at,
+                                status: ReceivingStatus::Waiting,
+                            }));
+                            // Bring the history up to date, for the payment's page.
                             wallet.refresh().await;
                         }
                         Err(error) => state.set(Some(Sheet::Message(Err(error)))),

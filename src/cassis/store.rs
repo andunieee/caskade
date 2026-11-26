@@ -12,6 +12,7 @@ use bitcoin::hashes::{Hash, sha256};
 use cassis_core::protocol::Invoice;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::watch;
 
 use crate::storage;
 
@@ -184,6 +185,8 @@ pub struct Store {
     /// The order flows of the latest [`KEPT_TRANSACTIONS`] transactions, once the history was
     /// read. Until then the flows of all payments are.
     recent: Mutex<Option<HashSet<String>>>,
+    /// Told of each change to the payments.
+    payments_changed: watch::Sender<()>,
 }
 
 impl Store {
@@ -209,6 +212,7 @@ impl Store {
             snapshots,
             contents: Mutex::new(contents),
             recent: Mutex::new(None),
+            payments_changed: watch::Sender::new(()),
         }
     }
 
@@ -227,6 +231,11 @@ impl Store {
             }
             Err(e) => log::warn!("could not encode {}: {e}", self.file),
         }
+    }
+
+    /// Changes each time a payment is added or edited.
+    pub fn watch_payments(&self) -> watch::Receiver<()> {
+        self.payments_changed.subscribe()
     }
 
     pub fn payments(&self) -> Vec<Payment> {
@@ -253,6 +262,7 @@ impl Store {
                 None => c.payments.push(payment),
             }
         });
+        self.payments_changed.send_replace(());
     }
 
     /// Edits the payment with `payment_hash`, if there is one.
@@ -266,6 +276,7 @@ impl Store {
                 edit(payment);
             }
         });
+        self.payments_changed.send_replace(());
     }
 
     /// The order flows, most recently opened first.

@@ -397,9 +397,19 @@ impl Cassis {
         self.0.portal.link_invoices(request)
     }
 
-    /// Whether the node has claimed the payment for `payment_hash`.
+    /// Whether the node has claimed the payment for `payment_hash`. The claim is in the store a
+    /// moment before the node records it.
     pub fn is_settled(&self, payment_hash: &str) -> bool {
-        self.settled_at(payment_hash).is_some()
+        self.0
+            .store
+            .payment(payment_hash)
+            .is_some_and(|p| p.settled_at.is_some())
+            || self.settled_at(payment_hash).is_some()
+    }
+
+    /// Changes each time a payment is added or edited, as when the node claims one.
+    pub fn watch_payments(&self) -> tokio::sync::watch::Receiver<()> {
+        self.0.store.watch_payments()
     }
 
     /// When the node claimed the payment for `payment_hash`, or the payee claimed it from us.
