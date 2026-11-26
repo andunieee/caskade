@@ -524,11 +524,6 @@ impl Cassis {
         .await
     }
 
-    /// Whether the wallet can receive from a server that offers to pay from `networks`.
-    pub fn can_receive_from(&self, networks: &[String]) -> bool {
-        networks.iter().any(|n| *n == self.0.network.0)
-    }
-
     /// Makes the invoice that answers an `invoicerequest` offering `amount_sat` in the order
     /// flow `cop_session`. Returns it as the JSON to send back.
     pub async fn invoice_for_offer(

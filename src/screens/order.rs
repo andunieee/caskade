@@ -94,7 +94,6 @@ enum Sheet {
     /// The server offers money.
     Receive {
         request: InvoiceRequest,
-        receivable: bool,
     },
     Message(Result<String, String>),
 }
@@ -436,13 +435,7 @@ fn handle_event(
             }
             Err(e) => sheet.set(Some(Sheet::Message(Err(e)))),
         },
-        CopEvent::InvoiceRequest(request) => {
-            let receivable = cassis.can_receive_from(&request.networks);
-            sheet.set(Some(Sheet::Receive {
-                request,
-                receivable,
-            }));
-        }
+        CopEvent::InvoiceRequest(request) => sheet.set(Some(Sheet::Receive { request })),
         CopEvent::Closed(_) => {}
     }
 }
@@ -569,12 +562,8 @@ impl Component for SheetView {
                 peer: self.peer.clone(),
                 cop_session: self.session.borrow().session().to_string(),
             })),
-            Sheet::Receive {
-                request,
-                receivable,
-            } => overlay(card.child(ReceiveCard {
+            Sheet::Receive { request } => overlay(card.child(ReceiveCard {
                 request: request.clone(),
-                receivable: *receivable,
                 state,
                 session: self.session.clone(),
                 peer: self.peer.clone(),
@@ -775,7 +764,6 @@ impl Component for PayCard {
 /// The server offers money: the wallet makes an invoice for it, if the payer accepts.
 struct ReceiveCard {
     request: InvoiceRequest,
-    receivable: bool,
     state: State<Option<Sheet>>,
     session: Rc<RefCell<CopSession>>,
     peer: Option<String>,
@@ -784,7 +772,6 @@ struct ReceiveCard {
 impl PartialEq for ReceiveCard {
     fn eq(&self, other: &Self) -> bool {
         self.request == other.request
-            && self.receivable == other.receivable
             && self.state == other.state
             && Rc::ptr_eq(&self.session, &other.session)
             && self.peer == other.peer
@@ -838,10 +825,6 @@ impl Component for ReceiveCard {
                 });
             }
         };
-        let network = wallet
-            .cassis()
-            .map(|c| c.network().0.clone())
-            .unwrap_or_default();
 
         rect()
             .width(Size::fill())
@@ -860,15 +843,6 @@ impl Component for ReceiveCard {
                     .text(amount),
             )
             .maybe_child(request.memo.clone().map(|m| kv_row("For", m)))
-            .maybe_child((!self.receivable).then(|| {
-                banner(
-                    format!(
-                        "It can only pay on {}, and this wallet is on {network}.",
-                        request.networks.join(", ")
-                    ),
-                    NEGATIVE,
-                )
-            }))
             .child(
                 wide_button(if busy() {
                     "Making the invoice…"
@@ -876,7 +850,7 @@ impl Component for ReceiveCard {
                     "Accept"
                 })
                 .filled()
-                .enabled(self.receivable && !busy())
+                .enabled(!busy())
                 .on_press(accept),
             )
             .child(
