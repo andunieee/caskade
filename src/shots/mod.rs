@@ -183,6 +183,7 @@ fn paid(seed: u8, hours: i64, sat: u64, peer: &str, description: &str) -> Histor
             amount_sat: sat,
             fee_sat: 2,
             description: Some(description.to_string()),
+            invoice: None,
             peer: Some(peer.to_string()),
             error: None,
             refund: false,

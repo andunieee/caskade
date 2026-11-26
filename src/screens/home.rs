@@ -557,12 +557,17 @@ impl Component for TransactionRow {
         let mut has_identity = false;
         let (title, badge_icon, badge_color, network) = match (&tx.cassis, tx.kind) {
             (Some(c), _) => {
+                let invoice = c.invoice.as_ref().map(|invoice| &invoice.0);
+                let invoice_description =
+                    invoice.and_then(|invoice| invoice.body.description.clone());
+                let payee =
+                    invoice.map(|invoice| shorten(&invoice.receiver.payee().to_string(), 8, 8));
                 let who = order_name
                     .clone()
                     .or_else(|| c.peer.clone())
                     .or_else(|| c.description.clone())
-                    .or_else(|| c.invoice_description.clone())
-                    .or_else(|| c.payee.as_deref().map(|payee| shorten(payee, 8, 8)));
+                    .or(invoice_description)
+                    .or(payee);
                 has_identity = who.is_some();
                 let (title, badge, color) = if c.refund {
                     ("Refund", lucide::undo_2(), POSITIVE)

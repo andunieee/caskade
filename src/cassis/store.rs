@@ -9,6 +9,7 @@ use std::{
 };
 
 use bitcoin::hashes::{Hash, sha256};
+use cassis_core::protocol::Invoice;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -46,6 +47,17 @@ pub struct RouteHop {
     pub fee_ppm: u64,
 }
 
+/// An invoice as the history keeps it. Invoices never change for a payment, so their hash is
+/// enough to compare them by.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StoredInvoice(pub Invoice);
+
+impl PartialEq for StoredInvoice {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.body.payment_hash == other.0.body.payment_hash
+    }
+}
+
 /// A payment on Cassis, sent or received.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Payment {
@@ -57,6 +69,9 @@ pub struct Payment {
     #[serde(default)]
     pub locked_sat: u64,
     pub description: Option<String>,
+    /// The invoice the payment is for, as it was received.
+    #[serde(default)]
+    pub invoice: Option<StoredInvoice>,
     /// Who it is paid to or received from, as the server called itself.
     pub peer: Option<String>,
     /// The order flow it was paid in.

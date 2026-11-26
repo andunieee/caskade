@@ -168,6 +168,7 @@ impl Releaser {
             amount_sat: sats_for_msat(terms.amount_msat),
             locked_sat: 0,
             description: terms.memo.clone(),
+            invoice: None,
             peer: terms.peer.clone(),
             cop_session: None,
             status: PaymentStatus::Pending,

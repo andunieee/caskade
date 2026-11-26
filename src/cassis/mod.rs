@@ -28,7 +28,9 @@ use crate::ark::{Backend, HistoryEntry, TxKind, on_runtime};
 use htlc::ArkHtlcs;
 use portal::Portal;
 pub use portal::{LinkInvoice, ReceiveLink};
-use store::{Direction, KnownUri, Order, Payment, PaymentStatus, RouteHop, Snapshot, Store};
+use store::{
+    Direction, KnownUri, Order, Payment, PaymentStatus, RouteHop, Snapshot, Store, StoredInvoice,
+};
 
 /// The nostr relays routes are read from, until the user picks their own.
 pub const DEFAULT_RELAYS: &[&str] = &[
@@ -236,6 +238,7 @@ pub struct CassisInfo {
     pub amount_sat: u64,
     pub fee_sat: u64,
     pub description: Option<String>,
+    pub invoice: Option<StoredInvoice>,
     pub peer: Option<String>,
     pub error: Option<String>,
     /// This entry is the refund of a failed payment, not the payment.
@@ -265,6 +268,7 @@ impl CassisInfo {
             amount_sat: payment.amount_sat,
             fee_sat: payment.fee_sat(),
             description: payment.description.clone(),
+            invoice: payment.invoice.clone(),
             peer: payment.peer.clone(),
             error: payment.error.clone(),
             refund,
@@ -492,6 +496,7 @@ impl Cassis {
                 amount_sat: offer.amount_sat,
                 locked_sat: 0,
                 description: notes.memo.or_else(|| offer.description.clone()),
+                invoice: Some(StoredInvoice(offer.invoice.clone())),
                 peer: notes.peer,
                 cop_session: notes.cop_session,
                 status: PaymentStatus::Pending,
@@ -574,6 +579,7 @@ impl Cassis {
                 amount_sat,
                 locked_sat: 0,
                 description: memo,
+                invoice: Some(StoredInvoice(invoice.clone())),
                 peer,
                 cop_session,
                 status: PaymentStatus::Pending,
@@ -724,6 +730,7 @@ mod tests {
             amount_sat: 100,
             locked_sat: 102,
             description: None,
+            invoice: None,
             peer: None,
             cop_session: None,
             status,
