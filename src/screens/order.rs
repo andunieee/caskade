@@ -1,13 +1,14 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use freya::{icons::lucide, prelude::*};
+use freya::{icons::lucide, prelude::*, router::RouterContext};
 use freya_cop::{
     CopEvent, CopSession, CopUri, CopView, InvoiceOffer, InvoiceRequest, Mode, SESSION_NOT_FOUND,
 };
 
 use crate::{
+    app::Route,
     cassis::{
-        Cassis, PaymentNotes, PaymentOffer,
+        Cassis, PaymentNotes, PaymentOffer, entry_id,
         store::{KnownUri, Order, Snapshot},
     },
     format::*,
@@ -789,23 +790,14 @@ impl Component for ReceiveCard {
         let amount = format_amount(request.amount_sat as i64, unit);
 
         let accept = {
-            let (request, session, peer, amount) = (
-                request.clone(),
-                self.session.clone(),
-                self.peer.clone(),
-                amount.clone(),
-            );
+            let (request, session, peer) =
+                (request.clone(), self.session.clone(), self.peer.clone());
             move |_| {
                 let Some(cassis) = wallet.cassis() else {
                     return;
                 };
                 busy.set(true);
-                let (request, session, peer, amount) = (
-                    request.clone(),
-                    session.clone(),
-                    peer.clone(),
-                    amount.clone(),
-                );
+                let (request, session, peer) = (request.clone(), session.clone(), peer.clone());
                 let cop_session = session.borrow().session().to_string();
                 spawn(async move {
                     let outcome = cassis
@@ -818,10 +810,19 @@ impl Component for ReceiveCard {
                         )
                         .await;
                     busy.set(false);
-                    state.set(Some(Sheet::Message(outcome.map(|invoice| {
-                        session.borrow_mut().send_invoice(invoice);
-                        format!("Invoice sent. {amount} will arrive when the server pays it.")
-                    }))));
+                    match outcome {
+                        Ok((invoice, payment_hash)) => {
+                            session.borrow_mut().send_invoice(invoice);
+                            state.set(None);
+                            let _ = RouterContext::get().replace(Route::Transaction {
+                                txid: entry_id(&payment_hash),
+                            });
+                            // The page shows the payment from the store meanwhile; refresh to
+                            // bring the balance and the history up to date.
+                            wallet.refresh().await;
+                        }
+                        Err(error) => state.set(Some(Sheet::Message(Err(error)))),
+                    }
                 });
             }
         };

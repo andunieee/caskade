@@ -346,6 +346,24 @@ impl Cassis {
         self.0.store.save_snapshot(session, snapshot);
     }
 
+    /// The history entry of the payment `payment_hash`, as the store has it. The history only
+    /// shows it after a refresh.
+    pub fn payment_entry(&self, payment_hash: &str) -> Option<HistoryEntry> {
+        let payment = self.0.store.payment(payment_hash)?;
+        let amount = payment.amount_sat as i64;
+        Some(HistoryEntry {
+            txid: entry_id(&payment.payment_hash),
+            kind: TxKind::Ark,
+            amount_sat: match payment.direction {
+                Direction::Sent => -amount,
+                Direction::Received => amount,
+            },
+            time: Some(payment.created_at as i64),
+            pending: payment.status == PaymentStatus::Pending,
+            cassis: Some(CassisInfo::of(&payment, false)),
+        })
+    }
+
     /// The sent payments whose HTLCs are locked, and neither claimed nor taken back yet.
     pub fn pending_htlcs(&self) -> Vec<Payment> {
         let mut pending: Vec<_> = self
@@ -525,7 +543,7 @@ impl Cassis {
     }
 
     /// Makes the invoice that answers an `invoicerequest` offering `amount_sat` in the order
-    /// flow `cop_session`. Returns it as the JSON to send back.
+    /// flow `cop_session`. Returns it as the JSON to send back, and its payment hash.
     pub async fn invoice_for_offer(
         &self,
         amount_sat: u64,
@@ -533,7 +551,7 @@ impl Cassis {
         expires_in: Option<u64>,
         peer: Option<String>,
         cop_session: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<(Value, String), String> {
         let cassis = self.clone();
         on_runtime(async move {
             let inner = &cassis.0;
@@ -549,8 +567,9 @@ impl Cassis {
                     None,
                 )
                 .await?;
+            let payment_hash = invoice.body.payment_hash.to_string();
             inner.store.upsert(Payment {
-                payment_hash: invoice.body.payment_hash.to_string(),
+                payment_hash: payment_hash.clone(),
                 direction: Direction::Received,
                 amount_sat,
                 locked_sat: 0,
@@ -569,7 +588,8 @@ impl Cassis {
                 failed_hop: None,
                 hop_error: None,
             });
-            serde_json::to_value(&invoice).map_err(|e| e.to_string())
+            let invoice = serde_json::to_value(&invoice).map_err(|e| e.to_string())?;
+            Ok((invoice, payment_hash))
         })
         .await
     }

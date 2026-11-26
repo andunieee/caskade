@@ -5,7 +5,7 @@ use crate::{
     app::Route,
     ark::TxKind,
     cassis::{
-        CassisInfo,
+        CassisInfo, entry_id,
         store::{Direction, Order, PaymentStatus},
     },
     format::*,
@@ -30,9 +30,23 @@ impl Component for TransactionScreen {
         let unit = settings.read().unit;
         let esplora = Network::CURRENT.default_esplora();
         let pending_order = use_pending_order();
+        // A pending Cassis payment is named by its payment hash until an Ark transaction carries
+        // it; keep following the payment when its id changes.
         let tx = wallet
             .snapshot()
-            .and_then(|s| s.history.into_iter().find(|t| t.txid == self.txid));
+            .and_then(|s| {
+                s.history.into_iter().find(|t| {
+                    t.txid == self.txid
+                        || t.cassis
+                            .as_ref()
+                            .is_some_and(|c| entry_id(&c.payment_hash) == self.txid)
+                })
+            })
+            // The invoice was just made: show it before the history refresh brings it in.
+            .or_else(|| {
+                let hash = self.txid.strip_prefix("cassis:")?;
+                wallet.cassis()?.payment_entry(hash)
+            });
 
         let Some(tx) = tx else {
             return ScrollView::new()
@@ -49,6 +63,15 @@ impl Component for TransactionScreen {
         };
 
         let incoming = tx.amount_sat > 0;
+        let pending = tx.pending
+            || tx
+                .cassis
+                .as_ref()
+                .is_some_and(|c| !c.refund && c.status == PaymentStatus::Pending);
+        let failed = tx
+            .cassis
+            .as_ref()
+            .is_some_and(|c| !c.refund && c.status == PaymentStatus::Failed);
         let (title, explanation) = match tx.kind {
             TxKind::Ark if incoming => ("Received", "An offchain payment into this wallet."),
             TxKind::Ark => ("Sent", "An offchain payment out of this wallet."),
@@ -70,6 +93,16 @@ impl Component for TransactionScreen {
                 "Cassis refund",
                 "A Cassis payment that did not go through, taken back once its HTLC expired.",
             ),
+            Some(c)
+                if c.direction == Direction::Received
+                    && c.status == PaymentStatus::Pending
+                    && c.txid.is_none() =>
+            {
+                (
+                    "Payment request",
+                    "A Cassis invoice this wallet made. The payment shows here once it arrives.",
+                )
+            }
             Some(c) if c.direction == Direction::Received => (
                 "Received with Cassis",
                 "A Cassis payment into this wallet, claimed from the HTLC the payer locked to it.",
@@ -84,13 +117,24 @@ impl Component for TransactionScreen {
         let has_txid = !tx.txid.starts_with("cassis:");
         let status = match (&tx.cassis, tx.kind, tx.pending) {
             (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Pending => {
-                "Waiting for the payee"
+                if c.direction == Direction::Received {
+                    "Waiting for the payment"
+                } else {
+                    "Waiting for the payee"
+                }
             }
             (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Failed => "Failed",
             (_, TxKind::Ark, true) => "Pre-confirmed, settles in the next batch",
             (_, TxKind::Ark, false) => "Settled",
             (_, _, true) => "Waiting for an onchain confirmation",
             (_, _, false) => "Confirmed",
+        };
+        let amount_color = if pending || failed {
+            colors.text_secondary
+        } else if incoming {
+            POSITIVE
+        } else {
+            colors.text_primary
         };
         let explorer = tx
             .kind
@@ -117,11 +161,7 @@ impl Component for TransactionScreen {
                                 label()
                                     .font_size(34.)
                                     .font_weight(FontWeight::BOLD)
-                                    .color(if incoming {
-                                        POSITIVE
-                                    } else {
-                                        colors.text_primary
-                                    })
+                                    .color(amount_color)
                                     .text(format_signed_amount(tx.amount_sat, unit)),
                             )
                             .child(

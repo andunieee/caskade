@@ -549,6 +549,11 @@ impl Component for TransactionRow {
             .cassis
             .as_ref()
             .is_some_and(|c| !c.refund && c.status == PaymentStatus::Failed);
+        let pending = tx.pending
+            || tx
+                .cassis
+                .as_ref()
+                .is_some_and(|c| !c.refund && c.status == PaymentStatus::Pending);
         let (title, badge_icon, badge_color, network) = match (&tx.cassis, tx.kind) {
             (Some(c), _) => {
                 let who = order_name
@@ -601,7 +606,7 @@ impl Component for TransactionRow {
                 "On-chain",
             ),
         };
-        let amount_color = if failed {
+        let amount_color = if failed || pending {
             colors.text_secondary
         } else if incoming {
             POSITIVE
