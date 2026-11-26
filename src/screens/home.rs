@@ -554,12 +554,16 @@ impl Component for TransactionRow {
                 .cassis
                 .as_ref()
                 .is_some_and(|c| !c.refund && c.status == PaymentStatus::Pending);
+        let mut has_identity = false;
         let (title, badge_icon, badge_color, network) = match (&tx.cassis, tx.kind) {
             (Some(c), _) => {
                 let who = order_name
                     .clone()
                     .or_else(|| c.peer.clone())
-                    .or_else(|| c.description.clone());
+                    .or_else(|| c.description.clone())
+                    .or_else(|| c.invoice_description.clone())
+                    .or_else(|| c.payee.as_deref().map(|payee| shorten(payee, 8, 8)));
+                has_identity = who.is_some();
                 let (title, badge, color) = if c.refund {
                     ("Refund", lucide::undo_2(), POSITIVE)
                 } else if failed {
@@ -569,8 +573,10 @@ impl Component for TransactionRow {
                 } else {
                     ("Sent", lucide::arrow_up_right(), NEGATIVE)
                 };
+                // Show who the payment was with when we know, and let the red
+                // badge say the rest.
                 let title = match who {
-                    Some(who) if !c.refund && !failed => who,
+                    Some(who) if !c.refund => who,
                     _ => title.to_string(),
                 };
                 (title, badge, color, "Cassis")
@@ -653,7 +659,10 @@ impl Component for TransactionRow {
                                     .text_overflow(TextOverflow::Ellipsis)
                                     .text(title),
                             )
-                            .maybe(tx.pending, |el| el.child(pill("Pending", ACCENT))),
+                            .maybe(pending, |el| el.child(pill("Pending", ACCENT)))
+                            .maybe(failed && has_identity, |el| {
+                                el.child(pill("Failed", NEGATIVE))
+                            }),
                     )
                     .maybe_child(memo.map(|memo| {
                         label()

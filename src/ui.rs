@@ -234,6 +234,39 @@ pub fn keypad_button(key: PadKey, mut on_press: impl FnMut(PadKey) + 'static) ->
         })
 }
 
+/// A large, tinted mark at the top of a payment screen: its icon, the state the payment is in,
+/// and a line of detail. Pending payments pass [`ACCENT`], failed ones [`NEGATIVE`].
+pub fn status_hero(
+    bytes: Bytes,
+    color: Color,
+    title: impl Into<String>,
+    detail: Option<String>,
+) -> Rect {
+    rect()
+        .width(Size::fill())
+        .center()
+        .spacing(8.)
+        .padding((20., 16.))
+        .corner_radius(18.)
+        .background(color.with_a(24))
+        .child(icon_badge(bytes, 72., color, color.with_a(40)))
+        .child(
+            label()
+                .font_size(22.)
+                .font_weight(FontWeight::BOLD)
+                .color(color)
+                .text(title.into()),
+        )
+        .maybe_child(detail.map(|detail| {
+            paragraph()
+                .width(Size::fill())
+                .text_align(TextAlign::Center)
+                .font_size(13.)
+                .color(palette().text_secondary)
+                .span(detail)
+        }))
+}
+
 /// A tinted message box for errors and results.
 pub fn banner(text: impl Into<String>, color: Color) -> Rect {
     rect()

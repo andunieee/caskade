@@ -683,14 +683,30 @@ impl Component for PayCard {
                 }
             }
         };
-        let failure = match op.map(|op| op.state) {
-            Some(OpState::Failed(e)) => Some(e),
+        // The state of the payment, large enough to see before the amount.
+        let status = match op.as_ref().map(|op| &op.state) {
+            Some(OpState::Running) => Some(status_hero(
+                lucide::loader(),
+                ACCENT,
+                "Payment pending",
+                Some(
+                    "Locking your coins and paying the invoice. This only takes a moment."
+                        .to_string(),
+                ),
+            )),
+            Some(OpState::Failed(error)) => Some(status_hero(
+                lucide::circle_alert(),
+                NEGATIVE,
+                "Payment failed",
+                Some(error.clone()),
+            )),
             _ => None,
         };
 
         rect()
             .width(Size::fill())
             .spacing(14.)
+            .maybe_child(status)
             .child(
                 label()
                     .font_size(13.)
@@ -738,7 +754,6 @@ impl Component for PayCard {
                     NEGATIVE,
                 )
             }))
-            .maybe_child(failure.map(|e| banner(format!("Payment failed: {e}"), NEGATIVE)))
             .maybe_child(start_error.read().clone().map(|e| banner(e, NEGATIVE)))
             .child(
                 wide_button(if running { "Paying…" } else { "Pay" })

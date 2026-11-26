@@ -136,6 +136,63 @@ impl Component for TransactionScreen {
         } else {
             colors.text_primary
         };
+        // What state the payment is in, large enough to see before the amount.
+        let hero = match tx.cassis.as_ref().filter(|c| !c.refund) {
+            Some(c) if failed => {
+                let detail = if c.htlc_pending {
+                    match c.refund_at {
+                        Some(at) => format!(
+                            "The payee did not claim it. The coins can be taken back {}.",
+                            format_time(at as i64)
+                        ),
+                        None => "The payee did not claim it. The coins can be taken back once the HTLC expires.".to_string(),
+                    }
+                } else if c.direction == Direction::Received {
+                    "The invoice expired before it was paid.".to_string()
+                } else if let Some(error) = c.error.as_ref().filter(|e| e.as_str() != "expired") {
+                    error.clone()
+                } else {
+                    "The payment did not go through.".to_string()
+                };
+                Some(status_hero(
+                    lucide::circle_alert(),
+                    NEGATIVE,
+                    if c.direction == Direction::Received {
+                        "Payment not received"
+                    } else {
+                        "Payment failed"
+                    },
+                    Some(detail),
+                ))
+            }
+            Some(c) if c.status == PaymentStatus::Pending => {
+                let detail = match c.direction {
+                    Direction::Received if c.expires_at > 0 => format!(
+                        "This invoice has not been paid yet. It expires {}.",
+                        format_time(c.expires_at as i64)
+                    ),
+                    Direction::Received => "This invoice has not been paid yet.".to_string(),
+                    Direction::Sent if c.htlc_pending => {
+                        "The coins are locked until the payee claims them.".to_string()
+                    }
+                    Direction::Sent => "The payment is on its way.".to_string(),
+                };
+                Some(status_hero(lucide::clock(), ACCENT, status, Some(detail)))
+            }
+            _ if pending => Some(status_hero(
+                lucide::clock(),
+                ACCENT,
+                "Pending",
+                Some(
+                    match tx.kind {
+                        TxKind::Ark => "Pre-confirmed, settles in the next Ark batch.",
+                        _ => "Waiting for an onchain confirmation.",
+                    }
+                    .to_string(),
+                ),
+            )),
+            _ => None,
+        };
         let explorer = tx
             .kind
             .onchain()
@@ -151,6 +208,7 @@ impl Component for TransactionScreen {
                     .width(Size::fill())
                     .padding((4., 16., 24., 16.))
                     .spacing(20.)
+                    .maybe_child(hero)
                     .child(
                         rect()
                             .width(Size::fill())

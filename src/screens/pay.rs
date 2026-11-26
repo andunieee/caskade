@@ -353,6 +353,14 @@ impl Component for PayScreen {
                     .width(Size::fill())
                     .padding((4., 16., 24., 16.))
                     .spacing(20.)
+                    .maybe_child(failure.map(|error| {
+                        status_hero(
+                            lucide::circle_alert(),
+                            NEGATIVE,
+                            "Payment failed",
+                            Some(error),
+                        )
+                    }))
                     .child(
                         rect()
                             .width(Size::fill())
@@ -410,7 +418,6 @@ impl Component for PayScreen {
                             .span("The fee is taken from the coins left in Ark, the recipient gets the full amount.")
                     }))
                     .maybe_child(fee_problem.map(|e| banner(e, NEGATIVE)))
-                    .maybe_child(failure.map(|error| banner(format!("Payment failed: {error}"), NEGATIVE)))
                     .maybe_child(busy_error.read().clone().map(|e| banner(e, NEGATIVE)))
                     .maybe_child((busy && my_op().is_none()).then(|| {
                         banner("Another wallet operation is running. Wait for it to finish.", ACCENT)
