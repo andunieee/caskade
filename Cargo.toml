@@ -26,7 +26,7 @@ freya-winit = "0.6.0-alpha.1"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 async-io = "2"
 log = "0.4"
-ark-client = "0.12.1"
+ark-client = { version = "0.12.1", features = ["sqlite"] }
 ark-core = "0.12.1"
 ark-bdk-wallet = "0.12.1"
 bitcoin = "0.32.7"

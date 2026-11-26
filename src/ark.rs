@@ -13,8 +13,9 @@ use std::{
 
 use ark_bdk_wallet::Wallet as BdkWallet;
 use ark_client::{
-    Blockchain, Error, GetVtxosRequestFilter, InMemorySwapStorage, OfflineClient,
-    OfflineClientConfig, SpendStatus, TxStatus, wallet::OnchainWallet,
+    Bip32KeyProvider, Blockchain, ContractStore, Error, GetVtxosRequestFilter, InMemorySwapStorage,
+    OfflineClient, OfflineClientConfig, SpendStatus, SqliteContractStore, TxStatus,
+    wallet::OnchainWallet,
 };
 use ark_core::{
     ArkAddress, BoardingOutput as ArkBoardingOutput, DEFAULT_DERIVATION_PATH, ExplorerUtxo,
@@ -39,7 +40,7 @@ use bitcoin::{
 use futures::StreamExt;
 use rand::{SeedableRng, rngs::StdRng};
 
-use crate::state::Network;
+use crate::{state::Network, storage};
 
 /// rustls cannot pick a process-level `CryptoProvider` automatically when more than one provider
 /// feature is enabled. That is the case here: reqwest turns on `ring` while rustls' default
@@ -147,6 +148,35 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
         let network = config.network.bitcoin();
         let xpriv = Xpriv::new_master(network, &mnemonic.to_seed("")).map_err(describe)?;
 
+        // The contract store sits next to the wallet's other files, under a directory named
+        // after a hash of the phrase so another wallet never opens it.
+        let tag = bitcoin::hashes::sha256::Hash::hash(format!("caskade/ark/{mnemonic}").as_bytes());
+        let tag = tag.to_string();
+        let dir = storage::data_dir().join("ark").join(&tag[..16]);
+        let contracts = SqliteContractStore::new(dir.join("contracts.sqlite")).map_err(describe)?;
+        let restored = format!("ark/{}/contracts.restored", &tag[..16]);
+        let stored = contracts.list();
+        // The key provider's next index is memory-only: start past every index the store knows,
+        // so a restart does not derive keys that already have contracts.
+        let start_index = stored
+            .as_ref()
+            .ok()
+            .and_then(|list| list.iter().filter_map(|contract| contract.key_index).max())
+            .map_or(0, |index| index.saturating_add(1));
+        // A store with no marker may have been created before contracts were persisted, or a
+        // restore may have been interrupted: scan again. Once done, the store is enough.
+        let restore = storage::read(&restored).is_none()
+            || stored.map(|list| list.is_empty()).unwrap_or(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("contracts.sqlite");
+            if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            {
+                log::warn!("could not restrict {}: {e}", path.display());
+            }
+        }
+
         let esplora = Arc::new(Esplora::new(&config.esplora)?);
         let onchain =
             Arc::new(BdkWallet::new_from_xpriv(xpriv, network, &config.esplora).map_err(describe)?);
@@ -155,21 +185,32 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
             ..Default::default()
         };
 
-        let client = OfflineClient::with_bip32(
-            client_config,
+        let key_provider = Bip32KeyProvider::new_with_index(
             xpriv,
-            None,
+            DerivationPath::from_str(DEFAULT_DERIVATION_PATH).expect("valid derivation path"),
+            start_index,
+        );
+        let client = OfflineClient::with_discoverable_key_provider(
+            client_config,
+            Arc::new(key_provider),
             esplora.clone(),
             onchain.clone(),
             Arc::new(InMemorySwapStorage::new()),
         )
+        .with_contract_store(Box::new(contracts))
         .connect()
         .await
         .map_err(describe)?;
 
-        // Contracts are only kept in memory, so find the keys that were used before.
-        if let Err(e) = client.restore_contracts(20).await {
-            log::warn!("could not restore contracts: {e}");
+        if restore {
+            match client.restore_contracts(20).await {
+                Ok(_) => {
+                    if let Err(e) = storage::write_private(&restored, "1") {
+                        log::warn!("could not mark the contract restore done: {e}");
+                    }
+                }
+                Err(e) => log::warn!("could not restore contracts: {e}"),
+            }
         }
 
         // Finish Ark transactions that were interrupted, e.g. by the app being killed mid-send.
