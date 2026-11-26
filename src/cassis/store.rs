@@ -122,7 +122,8 @@ pub struct Order {
 }
 
 /// A COP URI new flows can be started from: its server sent metadata and did not say the URI
-/// starts one flow only. What it said of itself is the first metadata it sent.
+/// starts one flow only. What it said of itself is the first metadata it sent, filled in with
+/// what later ones add.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KnownUri {
     pub uri: String,
@@ -172,7 +173,7 @@ pub struct Store {
 
 impl Store {
     pub fn load(file: String) -> Self {
-        let contents = storage::read(&file)
+        let mut contents = storage::read(&file)
             .and_then(|text| match serde_json::from_str(&text) {
                 Ok(contents) => Some(contents),
                 Err(e) => {
@@ -181,6 +182,9 @@ impl Store {
                 }
             })
             .unwrap_or_default();
+        // URIs learned before their server's icon, description or name was kept take them from
+        // the flows saved for the same URI.
+        backfill(&mut contents);
         let snapshots = match file.rsplit_once('/') {
             Some((dir, _)) => format!("{dir}/orders"),
             None => "orders".to_string(),
@@ -337,7 +341,7 @@ impl Store {
     }
 
     /// Notes that a flow was started from `uri`. What the server said of itself is kept from the
-    /// first time; a new URI goes on top.
+    /// first time, filling in whatever it had not said yet; a new URI goes on top.
     pub fn learn_uri(&self, uri: KnownUri) {
         self.change(|c| learn(&mut c.uris, uri));
     }
@@ -397,11 +401,47 @@ impl Store {
     }
 }
 
+/// Fills what a remembered URI lacks with what its most recent flows said of it.
+fn backfill(contents: &mut Contents) {
+    fn newest<'a>(
+        orders: &'a [Order],
+        uri: &str,
+        field: impl Fn(&'a Order) -> Option<&'a String>,
+    ) -> Option<String> {
+        orders
+            .iter()
+            .filter(|o| o.uri == uri && field(o).is_some())
+            .max_by_key(|o| o.last_opened)
+            .and_then(|o| field(o))
+            .cloned()
+    }
+
+    for known in &mut contents.uris {
+        known.name = known
+            .name
+            .take()
+            .or_else(|| newest(&contents.orders, &known.uri, |o| o.name.as_ref()));
+        known.description = known
+            .description
+            .take()
+            .or_else(|| newest(&contents.orders, &known.uri, |o| o.description.as_ref()));
+        known.icon = known
+            .icon
+            .take()
+            .or_else(|| newest(&contents.orders, &known.uri, |o| o.icon.as_ref()));
+    }
+}
+
 fn learn(uris: &mut Vec<KnownUri>, uri: KnownUri) {
     match uris.iter_mut().find(|u| u.uri == uri.uri) {
         Some(known) => {
             known.last_opened = uri.last_opened;
             known.hidden = false;
+            // A server that said nothing of itself the first time, or was seen before its icon
+            // was kept, gains what it says now; what it already said stays.
+            known.name = known.name.take().or(uri.name);
+            known.description = known.description.take().or(uri.description);
+            known.icon = known.icon.take().or(uri.icon);
         }
         None => uris.insert(0, uri),
     }
@@ -463,6 +503,66 @@ mod tests {
         assert_eq!(uris(&list), ["c", "a", "b"]);
         assert_eq!(list[1].last_opened, 4);
         assert!(!list[1].hidden, "opening it again shows it again");
+    }
+
+    #[test]
+    fn learn_fills_in_what_the_server_had_not_said() {
+        let mut before = known("a", 1);
+        before.name = Some("Faucet".into());
+        let mut list = vec![before];
+
+        let mut now = known("a", 2);
+        now.name = Some("Another name".into());
+        now.description = Some("Free test sats".into());
+        now.icon = Some("data:image/svg+xml,%3Csvg%2F%3E".into());
+        learn(&mut list, now);
+
+        assert_eq!(list[0].name.as_deref(), Some("Faucet"));
+        assert_eq!(list[0].description.as_deref(), Some("Free test sats"));
+        assert_eq!(
+            list[0].icon.as_deref(),
+            Some("data:image/svg+xml,%3Csvg%2F%3E")
+        );
+    }
+
+    #[test]
+    fn backfills_uris_from_the_latest_flow_with_metadata() {
+        let mut contents = Contents {
+            orders: vec![
+                Order {
+                    session: "old".into(),
+                    uri: "cop://a".into(),
+                    name: None,
+                    description: None,
+                    icon: None,
+                    last_opened: 1,
+                    single_use: false,
+                },
+                Order {
+                    session: "new".into(),
+                    uri: "cop://a".into(),
+                    name: Some("Faucet".into()),
+                    description: Some("Free test sats".into()),
+                    icon: Some("data:image/svg+xml,%3Csvg%2F%3E".into()),
+                    last_opened: 2,
+                    single_use: false,
+                },
+            ],
+            uris: vec![known("cop://a", 2)],
+            ..Default::default()
+        };
+
+        backfill(&mut contents);
+
+        assert_eq!(contents.uris[0].name.as_deref(), Some("Faucet"));
+        assert_eq!(
+            contents.uris[0].description.as_deref(),
+            Some("Free test sats")
+        );
+        assert_eq!(
+            contents.uris[0].icon.as_deref(),
+            Some("data:image/svg+xml,%3Csvg%2F%3E")
+        );
     }
 
     #[test]

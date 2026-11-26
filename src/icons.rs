@@ -1,9 +1,9 @@
 //! The icon a server publishes in its metadata.
 //!
-//! A `data:` URL is decoded as it is. A remote one is fetched once per run, with a hard size cap:
-//! the URL comes from the merchant, so it must not be able to make the wallet download something
-//! enormous. What was fetched is kept in memory for the rest of the run; failures are not, so a
-//! later screen can try again.
+//! A `data:` URL, base64 or percent-encoded, is decoded as it is; an SVG is drawn as an SVG. A
+//! remote one is fetched once per run, with a hard size cap: the URL comes from the merchant, so
+//! it must not be able to make the wallet download something enormous. What was fetched is kept
+//! in memory for the rest of the run; failures are not, so a later screen can try again.
 
 use std::{
     collections::HashMap,
@@ -71,17 +71,28 @@ impl Component for ServerIcon {
         });
 
         match image.read().clone() {
-            Some(bytes) => rect()
-                .width(Size::px(self.size))
-                .height(Size::px(self.size))
-                .corner_radius(self.size / 3.6)
-                .overflow(Overflow::Clip)
-                .child(
+            Some(bytes) => {
+                let size = Size::px(self.size);
+                let viewer = if is_svg(&bytes) {
+                    SvgViewer::new(bytes)
+                        .show_loader(false)
+                        .width(size.clone())
+                        .height(size)
+                        .into_element()
+                } else {
                     ImageViewer::new(bytes)
-                        .width(Size::px(self.size))
-                        .height(Size::px(self.size)),
-                )
-                .into_element(),
+                        .width(size.clone())
+                        .height(size)
+                        .into_element()
+                };
+                rect()
+                    .width(Size::px(self.size))
+                    .height(Size::px(self.size))
+                    .corner_radius(self.size / 3.6)
+                    .overflow(Overflow::Clip)
+                    .child(viewer)
+                    .into_element()
+            }
             None => {
                 icon_badge(lucide::store(), self.size, ACCENT, ACCENT.with_a(36)).into_element()
             }
@@ -97,18 +108,71 @@ fn ready_icon(icon: &str) -> Option<Bytes> {
 
 fn decode_data_url(icon: &str) -> Option<Bytes> {
     let (meta, data) = icon.strip_prefix("data:")?.split_once(',')?;
-    if !meta.starts_with("image/") || !meta.ends_with(";base64") {
+    if !meta.starts_with("image/") {
         return None;
     }
-    // Refuse a huge payload before allocating its decoded form.
-    if data.len() > MAX_ICON_BYTES.div_ceil(3) * 4 {
+    if meta.ends_with(";base64") {
+        // Refuse a huge payload before allocating its decoded form.
+        if data.len() > MAX_ICON_BYTES.div_ceil(3) * 4 {
+            return None;
+        }
+        return base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .ok()
+            .filter(|bytes| bytes.len() <= MAX_ICON_BYTES)
+            .map(Bytes::from);
+    }
+    // A percent-encoded payload (`data:image/svg+xml,%3Csvg…`): its decoded form is never longer
+    // than the encoded one.
+    if data.len() > MAX_ICON_BYTES {
         return None;
     }
-    base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .ok()
-        .filter(|bytes| bytes.len() <= MAX_ICON_BYTES)
-        .map(Bytes::from)
+    let bytes = percent_decode(data)?;
+    (bytes.len() <= MAX_ICON_BYTES).then(|| Bytes::from(bytes))
+}
+
+/// Decodes the `%XX` escapes of a `data:` URL. A `+` stays a `+`: it does not stand for a space
+/// here.
+fn percent_decode(data: &str) -> Option<Vec<u8>> {
+    fn hex(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let data = data.as_bytes();
+    let mut bytes = Vec::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        if data[i] == b'%' {
+            let high = hex(*data.get(i + 1)?)?;
+            let low = hex(*data.get(i + 2)?)?;
+            bytes.push(high << 4 | low);
+            i += 3;
+        } else {
+            bytes.push(data[i]);
+            i += 1;
+        }
+    }
+    Some(bytes)
+}
+
+/// Whether these bytes are an SVG, which [`ImageViewer`] cannot decode but [`SvgViewer`] can.
+fn is_svg(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let start = bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let head = &bytes[start..];
+    head.starts_with(b"<")
+        && (head.windows(4).take(1024).any(|window| window == b"<svg")
+            || head.starts_with(b"<?xml")
+            || head.starts_with(b"<!--")
+            || head.starts_with(b"<!DOCTYPE svg"))
 }
 
 fn is_remote(icon: &str) -> bool {
@@ -187,8 +251,34 @@ mod tests {
     fn refuses_what_is_not_an_inline_image() {
         assert_eq!(decode_data_url("https://example.com/icon.png"), None);
         assert_eq!(decode_data_url("data:text/plain;base64,cHJhbGluZQ=="), None);
-        assert_eq!(decode_data_url("data:image/png,praline"), None);
+        assert_eq!(decode_data_url("data:text/plain,praline"), None);
         assert_eq!(decode_data_url("data:image/png;base64,not base64"), None);
+    }
+
+    #[test]
+    fn decodes_percent_encoded_images() {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>";
+        let encoded: String = svg
+            .bytes()
+            .map(|byte| {
+                if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+                    (byte as char).to_string()
+                } else {
+                    format!("%{byte:02X}")
+                }
+            })
+            .collect();
+        let icon = format!("data:image/svg+xml,{encoded}");
+        assert_eq!(decode_data_url(&icon), Some(Bytes::from(svg)));
+        assert!(is_svg(&decode_data_url(&icon).unwrap()));
+    }
+
+    #[test]
+    fn tells_svgs_from_raster_images() {
+        assert!(is_svg(b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+        assert!(is_svg(b" \n<?xml version=\"1.0\"?><svg/>"));
+        assert!(!is_svg(b"\x89PNG\r\n\x1a\n"));
+        assert!(!is_svg(b"praline"));
     }
 
     #[test]
