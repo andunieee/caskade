@@ -314,8 +314,6 @@ pub struct RouteOption {
 pub struct PaymentNotes {
     /// Who it is paid to, as the server called itself.
     pub peer: Option<String>,
-    /// Shown in place of the invoice's description.
-    pub memo: Option<String>,
     /// The order flow it is paid in.
     pub cop_session: Option<String>,
 }
@@ -684,7 +682,7 @@ impl Cassis {
                 direction: Direction::Sent,
                 amount_sat: offer.amount_sat,
                 locked_sat: 0,
-                description: notes.memo.or_else(|| offer.description.clone()),
+                description: offer.description.clone(),
                 invoice: Some(StoredInvoice(offer.invoice.clone())),
                 peer: notes.peer,
                 cop_session: notes.cop_session,
@@ -767,15 +765,14 @@ impl Cassis {
     pub async fn invoice_for_offer(
         &self,
         amount_sat: u64,
-        memo: Option<String>,
-        expires_in: Option<u64>,
+        description: Option<String>,
         peer: Option<String>,
         cop_session: Option<String>,
     ) -> Result<(Value, String), String> {
         let cassis = self.clone();
         on_runtime(async move {
             let inner = &cassis.0;
-            let expires_at = unix_now() + expires_in.unwrap_or(15 * 60).clamp(60, 24 * 3600);
+            let expires_at = unix_now() + 15 * 60;
             // The node keeps the invoice and its preimage, and claims the payment when it comes.
             let invoice = inner
                 .node
@@ -783,7 +780,7 @@ impl Cassis {
                     std::slice::from_ref(&inner.network),
                     amount_sat * 1000,
                     expires_at,
-                    memo.clone(),
+                    description.clone(),
                     None,
                 )
                 .await?;
@@ -793,7 +790,7 @@ impl Cassis {
                 direction: Direction::Received,
                 amount_sat,
                 locked_sat: 0,
-                description: memo,
+                description,
                 invoice: Some(StoredInvoice(invoice.clone())),
                 peer,
                 cop_session,

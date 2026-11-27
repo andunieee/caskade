@@ -563,7 +563,7 @@ impl Component for MemoEditor {
             return rect()
                 .width(Size::fill())
                 .cross_align(Alignment::center())
-                .child(text_button("Add a memo", ACCENT, move || {
+                .child(text_button("Add a note", ACCENT, move || {
                     text.set(String::new());
                     editing.set(true);
                 }))
@@ -641,6 +641,6 @@ impl Component for MemoEditor {
                 )
                 .child(icon(lucide::pencil(), 18., colors.text_secondary))
         };
-        section("Memo", content).into_element()
+        section("Note", content).into_element()
     }
 }

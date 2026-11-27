@@ -83,7 +83,6 @@ impl Saver {
 #[derive(Clone, PartialEq)]
 struct Unpaid {
     offer: PaymentOffer,
-    memo: Option<String>,
 }
 
 /// An invoice the wallet sent for what the server offers, followed until it is paid.
@@ -107,7 +106,6 @@ enum ReceivingStatus {
 enum Sheet {
     Pay {
         offer: PaymentOffer,
-        memo: Option<String>,
     },
     /// The server offers money.
     Receive {
@@ -565,13 +563,12 @@ fn handle_event(
     };
     match event {
         // A new invoice replaces the one that was waiting.
-        CopEvent::Invoice(InvoiceOffer { invoice, memo }) => match cassis.offer(invoice) {
+        CopEvent::Invoice(InvoiceOffer { invoice }) => match cassis.offer(invoice) {
             Ok(offer) => {
                 unpaid.set(Some(Unpaid {
                     offer: offer.clone(),
-                    memo: memo.clone(),
                 }));
-                sheet.set(Some(Sheet::Pay { offer, memo }));
+                sheet.set(Some(Sheet::Pay { offer }));
             }
             Err(e) => sheet.set(Some(Sheet::Message(Err(e)))),
         },
@@ -693,7 +690,7 @@ impl Component for UnpaidBar {
         let colors = palette();
         let mut sheet = self.sheet;
         let mut dismiss = self.dismiss;
-        let Unpaid { offer, memo } = self.unpaid.clone();
+        let Unpaid { offer } = self.unpaid.clone();
         bar(&colors)
             .child(icon(lucide::receipt(), 20., ACCENT))
             .child(
@@ -713,7 +710,6 @@ impl Component for UnpaidBar {
                     .on_press(move |_| {
                         sheet.set(Some(Sheet::Pay {
                             offer: offer.clone(),
-                            memo: memo.clone(),
                         }))
                     })
                     .child("Pay"),
@@ -757,9 +753,8 @@ impl Component for SheetView {
         let mut state = self.state;
 
         let content = match &self.sheet {
-            Sheet::Pay { offer, memo } => PayCard {
+            Sheet::Pay { offer } => PayCard {
                 offer: offer.clone(),
-                memo: memo.clone(),
                 state,
                 unpaid: self.unpaid,
                 peer: self.peer.clone(),
@@ -826,7 +821,6 @@ impl Component for SheetView {
 #[derive(PartialEq)]
 struct PayCard {
     offer: PaymentOffer,
-    memo: Option<String>,
     state: State<Option<Sheet>>,
     unpaid: State<Option<Unpaid>>,
     peer: Option<String>,
@@ -911,7 +905,6 @@ impl Component for PayCard {
             let offer = offer.clone();
             let notes = PaymentNotes {
                 peer: self.peer.clone(),
-                memo: self.memo.clone(),
                 cop_session: Some(self.cop_session.clone()),
             };
             move |_| {
@@ -993,8 +986,7 @@ impl Component for PayCard {
                 rect()
                     .width(Size::fill())
                     .child(kv_row("To", shorten(&offer.payee, 8, 8)))
-                    .maybe_child(offer.description.clone().map(|d| kv_row("For", d)))
-                    .maybe_child(self.memo.clone().map(|m| kv_row("Note", m)))
+                    .maybe_child(offer.description.clone().map(|d| kv_row("Description", d)))
                     .maybe_child(
                         offer
                             .direct
@@ -1281,8 +1273,7 @@ impl Component for ReceiveCard {
                     let outcome = cassis
                         .invoice_for_offer(
                             request.amount_sat,
-                            request.memo.clone(),
-                            request.expires_in,
+                            request.description.clone(),
                             peer,
                             Some(cop_session),
                         )
@@ -1327,7 +1318,12 @@ impl Component for ReceiveCard {
                     .color(POSITIVE)
                     .text(amount),
             )
-            .maybe_child(request.memo.clone().map(|m| kv_row("For", m)))
+            .maybe_child(
+                request
+                    .description
+                    .clone()
+                    .map(|d| kv_row("Description", d)),
+            )
             .child(
                 wide_button(if busy() {
                     "Making the invoice…"

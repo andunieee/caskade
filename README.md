@@ -13,7 +13,7 @@ An [Arkade](https://arkadeos.com) wallet for desktop and Android, built with [Fr
 
 <p align="center">
   <img src="docs/screenshots/home-mobile.png" alt="The wallet's home screen" width="240">
-  <img src="docs/screenshots/activity-mobile.png" alt="The activity list, with memos" width="240">
+  <img src="docs/screenshots/activity-mobile.png" alt="The activity list, with notes" width="240">
   <img src="docs/screenshots/order-mobile.png" alt="A subscription renewal page sent by a merchant" width="240">
 </p>
 
@@ -129,7 +129,7 @@ src/
     mod.rs           the node, paying an invoice, answering an invoicerequest, history
     htlc.rs          VHTLCs locked, claimed and refunded by the Ark client
     store.rs         payments as the history shows them, orders, known addresses
-  storage.rs       recovery phrase, settings and transaction memo files
+  storage.rs       recovery phrase, settings and transaction note files
   frozen.rs        the last screen of an order, kept and drawn again
   shots/           the README screenshots, drawn headless from made-up data
   screens/         home, send, pay, order, receive, transaction, internals, settings, onboarding

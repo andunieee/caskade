@@ -438,8 +438,8 @@ impl Flow {
         Ok(())
     }
 
-    async fn send_invoice(&mut self, invoice: &Invoice, memo: Option<&str>) -> Result<(), String> {
-        let body = json!({"invoice": invoice, "memo": memo});
+    async fn send_invoice(&mut self, invoice: &Invoice) -> Result<(), String> {
+        let body = json!({ "invoice": invoice });
         self.send(encode_line("invoice", &body)).await?;
         let invoice = invoice.clone();
         self.portal
@@ -504,8 +504,7 @@ impl Flow {
                         self.portal.link_invoice(&ask, sats, None).await?
                     }
                 };
-                self.send_invoice(&invoice, ask.description.as_deref())
-                    .await?;
+                self.send_invoice(&invoice).await?;
                 drain(&mut lines).await
             }
             // Custom amount: ask how much, then send the invoice for it.
@@ -518,8 +517,7 @@ impl Flow {
                 let status = earlier.map_or(Status::None, |s| s.status);
                 self.redraw(&ask, status.clone()).await?;
                 if let (Status::Sent(sats), Some(invoice)) = (status, earlier_invoice) {
-                    self.send_invoice(&invoice, ask.description.as_deref())
-                        .await?;
+                    self.send_invoice(&invoice).await?;
                     self.watch(&invoice, sats, &paid_tx);
                 }
                 loop {
@@ -581,8 +579,7 @@ impl Flow {
             Ok(invoice) => invoice,
             Err(error) => return self.redraw(ask, Status::Error(error)).await,
         };
-        self.send_invoice(&invoice, ask.description.as_deref())
-            .await?;
+        self.send_invoice(&invoice).await?;
         self.redraw(ask, Status::Sent(sats)).await?;
         self.watch(&invoice, sats, paid);
         Ok(())
