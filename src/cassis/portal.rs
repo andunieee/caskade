@@ -28,7 +28,7 @@ use std::{
     time::Duration,
 };
 
-use cassis_core::{Invoice, sats_for_msat, unix_now};
+use cassis_core::{Invoice, unix_now};
 use hypereffect::{
     Action, Close, Handler, Map, Metadata, RendererMessage, ServerMessage, Value, json,
     message::{encode_line, parse_line},
@@ -53,13 +53,6 @@ const MAX_NOTE_CHARS: usize = 280;
 const SESSION_NOT_FOUND: &str = "session_not_found";
 /// How many flows are remembered: the oldest is forgotten first.
 const MAX_SESSIONS: usize = 512;
-
-/// An invoice the portal issued for a link of the receive screen.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LinkInvoice {
-    pub payment_hash: String,
-    pub amount_sat: u64,
-}
 
 /// How much a link asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,14 +123,6 @@ impl LinkTerms {
     }
 }
 
-/// A link to the portal, for the payer to scan.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ReceiveLink {
-    pub uri: String,
-    /// Its parameters, which its invoices are filed under, see [`Cassis::link_invoices`].
-    pub params: BTreeMap<String, String>,
-}
-
 /// What the page of a custom amount flow says under the amount.
 #[derive(Clone)]
 enum Status {
@@ -163,7 +148,6 @@ pub(super) struct Portal {
     secret: [u8; 32],
     endpoint: tokio::sync::OnceCell<Endpoint>,
     wallet: Mutex<Weak<Inner>>,
-    link_invoices: Mutex<HashMap<BTreeMap<String, String>, Vec<LinkInvoice>>>,
     sessions: Mutex<HashMap<String, Session>>,
 }
 
@@ -177,7 +161,6 @@ impl Portal {
             secret,
             endpoint: tokio::sync::OnceCell::new(),
             wallet: Mutex::new(Weak::new()),
-            link_invoices: Mutex::default(),
             sessions: Mutex::default(),
         }
     }
@@ -246,15 +229,15 @@ impl Portal {
     pub(super) async fn receive_link(
         self: &std::sync::Arc<Self>,
         terms: LinkTerms,
-    ) -> Result<ReceiveLink, String> {
+    ) -> Result<String, String> {
         self.wallet()?;
         let endpoint = self.endpoint().await?;
         let mut uri = format!("cop://{}", endpoint.id());
         if let Some(relay) = endpoint.addr().relay_urls().next() {
             uri.push_str(&format!("?_relay={}", encode(&relay.to_string())));
         }
-        let params = terms.params();
-        let fragment: Vec<_> = params
+        let fragment: Vec<_> = terms
+            .params()
             .iter()
             .map(|(key, value)| format!("{key}={}", encode(value)))
             .collect();
@@ -262,35 +245,19 @@ impl Portal {
             uri.push('#');
             uri.push_str(&fragment.join("&"));
         }
-        Ok(ReceiveLink { uri, params })
+        Ok(uri)
     }
 
-    pub(super) fn link_invoices(&self, params: &BTreeMap<String, String>) -> Vec<LinkInvoice> {
-        lock(&self.link_invoices)
-            .get(params)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// Issue the invoice for a link, and file it under the link's parameters.
+    /// Issue the invoice for a link.
     async fn link_invoice(
         &self,
         ask: &Ask,
         amount_sat: u64,
         note: Option<String>,
     ) -> Result<Invoice, String> {
-        let invoice = self
-            .wallet()?
+        self.wallet()?
             .issue_invoice(amount_sat, ask.description.clone(), None, None, note)
-            .await?;
-        lock(&self.link_invoices)
-            .entry(ask.params.clone())
-            .or_default()
-            .push(LinkInvoice {
-                payment_hash: invoice.body.payment_hash.to_string(),
-                amount_sat: sats_for_msat(invoice.body.amount_msat),
-            });
-        Ok(invoice)
+            .await
     }
 
     fn session(&self, id: &str) -> Option<Session> {
@@ -325,8 +292,6 @@ struct Ask {
     /// Who the payer is paying, when the link shows it.
     identity: Option<Identity>,
     note: bool,
-    /// The parameters it was read from.
-    params: BTreeMap<String, String>,
 }
 
 impl Ask {
@@ -362,7 +327,6 @@ impl Ask {
                 .then(storage::load_identity)
                 .filter(|i| !i.is_empty()),
             note: flag("note"),
-            params: params.clone(),
         })
     }
 }

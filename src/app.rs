@@ -1,15 +1,24 @@
+use std::{collections::HashSet, time::Duration};
+
 use freya::{icons::lucide, prelude::*, router::*};
 
 use crate::{
+    ark::{HistoryEntry, TxKind},
+    format::format_amount,
     screens::*,
     state::Settings,
-    ui::{ACCENT, Memos, icon, icon_badge, palette},
+    ui::{ACCENT, Memos, POSITIVE, icon, icon_badge, palette, use_fiat, use_settings},
     wallet::{Status, use_wallet, use_wallet_provider},
 };
 
 /// Extra breathing room under the nav tabs. On Android the system bar insets are
 /// applied as padding on the root element, so no extra space is needed.
 const BOTTOM_INSET: f32 = if cfg!(target_os = "android") { 0. } else { 6. };
+
+/// How long the toast for an incoming payment stays up.
+const TOAST_DURATION: Duration = Duration::from_secs(6);
+/// Older incoming transactions turning up in the history are not news.
+const TOAST_RECENT_SECS: i64 = 600;
 
 /// Window width at which the bottom navigation switches to a sidebar.
 const SIDEBAR_BREAKPOINT: f32 = 768.;
@@ -121,7 +130,8 @@ impl Component for Shell {
         let content = rect()
             .width(if wide { Size::flex(1.) } else { Size::fill() })
             .height(if wide { Size::fill() } else { Size::flex(1.) })
-            .child(Outlet::<Route>::new());
+            .child(Outlet::<Route>::new())
+            .child(ArrivalToast);
 
         rect()
             .native_router()
@@ -142,6 +152,152 @@ impl Component for Shell {
             })
             .child(content)
             .child(if wide { rect() } else { bottom_nav(colors) })
+    }
+}
+
+/// Whether `entry` brought money in, and only just.
+fn arrived(entry: &HistoryEntry, now: i64) -> bool {
+    matches!(entry.kind, TxKind::Ark | TxKind::Boarding)
+        && entry.amount_sat > 0
+        && entry.time.is_none_or(|t| now - t < TOAST_RECENT_SECS)
+}
+
+/// The incoming payments a toast tells about.
+#[derive(Clone, PartialEq)]
+struct Arrival {
+    id: u64,
+    entries: Vec<HistoryEntry>,
+}
+
+/// A toast for each payment that arrives, whatever screen is open.
+#[derive(PartialEq)]
+struct ArrivalToast;
+
+impl Component for ArrivalToast {
+    fn render(&self) -> impl IntoElement {
+        let wallet = use_wallet();
+        let unit = use_settings().read().unit;
+        let fiat = use_fiat();
+        let colors = palette();
+        // The incoming transactions seen so far, none until the first snapshot: the ones it
+        // has are old news.
+        let mut seen = use_state(|| None::<HashSet<String>>);
+        let mut shown = use_state(|| None::<Arrival>);
+        let mut count = use_state(|| 0u64);
+
+        use_side_effect(move || {
+            let Some(snapshot) = wallet.snapshot() else {
+                // Connecting again, maybe to another network.
+                if seen.peek().is_some() {
+                    seen.set(None);
+                }
+                return;
+            };
+            let now = jiff::Timestamp::now().as_second();
+            let incoming: HashSet<String> = snapshot
+                .history
+                .iter()
+                .filter(|e| e.amount_sat > 0)
+                .map(|e| e.txid.clone())
+                .collect();
+            let fresh: Vec<HistoryEntry> = match &*seen.peek() {
+                Some(seen) => snapshot
+                    .history
+                    .iter()
+                    .filter(|e| !seen.contains(&e.txid) && arrived(e, now))
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            };
+            if seen.peek().as_ref() != Some(&incoming) {
+                seen.set(Some(incoming));
+            }
+            if fresh.is_empty() {
+                return;
+            }
+            let id = *count.peek() + 1;
+            count.set(id);
+            shown.set(Some(Arrival { id, entries: fresh }));
+            spawn(async move {
+                async_io::Timer::after(TOAST_DURATION).await;
+                if shown.peek().as_ref().is_some_and(|a| a.id == id) {
+                    shown.set(None);
+                }
+            });
+        });
+
+        let Some(arrival) = shown.read().clone() else {
+            return rect().into_element();
+        };
+        let total: i64 = arrival.entries.iter().map(|e| e.amount_sat).sum();
+        let detail = match arrival.entries.as_slice() {
+            [entry] => match (&entry.cassis, entry.kind) {
+                (Some(c), _) => c
+                    .payer_note
+                    .clone()
+                    .or_else(|| c.description.clone())
+                    .unwrap_or_else(|| "With Cassis".to_string()),
+                (None, TxKind::Boarding) if entry.pending => {
+                    "Onchain deposit, waiting to confirm".to_string()
+                }
+                (None, TxKind::Boarding) => "Onchain deposit".to_string(),
+                (None, _) => "Offchain payment".to_string(),
+            },
+            entries => format!("{} payments", entries.len()),
+        };
+        let single = match arrival.entries.as_slice() {
+            [entry] => Some(entry.txid.clone()),
+            _ => None,
+        };
+
+        rect()
+            .layer(Layer::Overlay)
+            .position(Position::new_absolute().top(12.).left(16.).right(16.))
+            .width(Size::func(|ctx| Some(ctx.parent - 32.)))
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .content(Content::flex())
+                    .cross_align(Alignment::center())
+                    .spacing(12.)
+                    .padding((12., 14.))
+                    .corner_radius(16.)
+                    .background(colors.surface_primary)
+                    .shadow((0., 4., 16., 0., Color::BLACK.with_a(60)))
+                    .cursor(CursorIcon::Pointer)
+                    .on_press(move |_| {
+                        shown.set(None);
+                        if let Some(txid) = single.clone() {
+                            let _ = RouterContext::get().push(Route::Transaction { txid });
+                        }
+                    })
+                    .child(icon_badge(
+                        lucide::arrow_down_left(),
+                        36.,
+                        POSITIVE,
+                        POSITIVE.with_a(40),
+                    ))
+                    .child(
+                        rect()
+                            .width(Size::flex(1.))
+                            .spacing(2.)
+                            .child(label().font_weight(FontWeight::BOLD).text(format!(
+                                "Received {} {}",
+                                format_amount(total, unit),
+                                fiat.approx(total)
+                            )))
+                            .child(
+                                label()
+                                    .font_size(12.)
+                                    .color(colors.text_secondary)
+                                    .max_lines(1)
+                                    .text_overflow(TextOverflow::Ellipsis)
+                                    .text(detail),
+                            ),
+                    ),
+            )
+            .into_element()
     }
 }
 

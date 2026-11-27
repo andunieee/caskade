@@ -2,7 +2,7 @@ use freya::{icons::lucide, prelude::*};
 use qrcode::{QrCode, render::svg};
 
 use crate::{
-    cassis::{Amount, LinkTerms, ReceiveLink},
+    cassis::{Amount, LinkTerms},
     format::{format_amount, format_fiat_value, parse_amount, parse_fiat},
     icons::server_icon,
     state::{Currency, Unit},
@@ -318,23 +318,18 @@ impl Component for CassisLink {
         let wallet = use_wallet();
         let unit = use_settings().read().unit;
         let colors = palette();
-        let mut link = use_state(|| None::<ReceiveLink>);
+        let mut link = use_state(|| None::<String>);
         let mut error = use_state(|| None::<String>);
-        let mut received = use_state(|| None::<u64>);
-        // Counts the links made: a link that is no longer the latest stops waiting.
+        // Counts the links made: only the latest is shown.
         let mut made = use_state(|| 0u64);
-        // Bumped for a new link after a payment.
-        let mut again = use_state(|| 0u64);
-        let cassis = wallet.cassis();
-        let on_cassis = cassis.is_some();
+        let on_cassis = wallet.cassis().is_some();
 
-        let wanted = (self.terms.clone(), self.valid, on_cassis, again());
-        use_side_effect_with_deps(&wanted, move |(terms, valid, _, _)| {
+        let wanted = (self.terms.clone(), self.valid, on_cassis);
+        use_side_effect_with_deps(&wanted, move |(terms, valid, _)| {
             let (terms, valid) = (terms.clone(), *valid);
             let this = *made.peek() + 1;
             made.set(this);
             link.set(None);
-            received.set(None);
             let Some(cassis) = wallet.peek_cassis().filter(|_| valid) else {
                 return;
             };
@@ -343,31 +338,12 @@ impl Component for CassisLink {
                 if *made.peek() != this {
                     return;
                 }
-                let made_link = match made_link {
-                    Ok(made_link) => made_link,
-                    Err(e) => return error.set(Some(e)),
-                };
-                error.set(None);
-                link.set(Some(made_link.clone()));
-                // Each payer who opens the link gets an invoice of their own: the first one
-                // paid is what was received. The store tells when a payment settles.
-                let mut changes = cassis.watch_payments();
-                loop {
-                    if *made.peek() != this {
-                        return;
+                match made_link {
+                    Ok(made_link) => {
+                        error.set(None);
+                        link.set(Some(made_link));
                     }
-                    let paid = cassis
-                        .link_invoices(&made_link)
-                        .into_iter()
-                        .find(|invoice| cassis.is_settled(&invoice.payment_hash));
-                    if let Some(invoice) = paid {
-                        received.set(Some(invoice.amount_sat));
-                        wallet.refresh().await;
-                        return;
-                    }
-                    if changes.changed().await.is_err() {
-                        return;
-                    }
+                    Err(e) => error.set(Some(e)),
                 }
             });
         });
@@ -379,35 +355,6 @@ impl Component for CassisLink {
                     "This wallet is not on Cassis yet, see Settings.",
                     NEGATIVE,
                 ))
-                .into_element();
-        }
-        if let Some(received) = received() {
-            return rect()
-                .width(Size::fill())
-                .padding((12., 0.))
-                .spacing(14.)
-                .cross_align(Alignment::center())
-                .child(icon_badge(
-                    lucide::check(),
-                    72.,
-                    POSITIVE,
-                    POSITIVE.with_a(40),
-                ))
-                .child(
-                    label()
-                        .font_size(22.)
-                        .font_weight(FontWeight::BOLD)
-                        .text(format!("Received {}", format_amount(received as i64, unit))),
-                )
-                .child(
-                    Button::new()
-                        .cursor(CursorIcon::Pointer)
-                        .expanded()
-                        .width(Size::fill())
-                        .filled()
-                        .on_press(move |_| *again.write() += 1)
-                        .child("New request"),
-                )
                 .into_element();
         }
         if let Some(e) = error.read().clone() {
@@ -431,7 +378,7 @@ impl Component for CassisLink {
                     })
             }))
             .child(match link.read().clone() {
-                Some(link) => AddressView { address: link.uri }.into_element(),
+                Some(address) => AddressView { address }.into_element(),
                 None => rect()
                     .width(Size::px(288.))
                     .height(Size::px(288.))
@@ -441,19 +388,6 @@ impl Component for CassisLink {
                     .child(CircularLoader::new().size(28.))
                     .into_element(),
             })
-            .maybe_child(link.read().is_some().then(|| {
-                rect()
-                    .horizontal()
-                    .spacing(8.)
-                    .cross_align(Alignment::center())
-                    .child(CircularLoader::new().size(18.))
-                    .child(
-                        label()
-                            .font_size(13.)
-                            .color(colors.text_secondary)
-                            .text("Waiting for a payment"),
-                    )
-            }))
             .into_element()
     }
 }

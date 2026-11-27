@@ -353,7 +353,7 @@ fn cassis_details(c: &CassisInfo, unit: Unit) -> Rect {
         rows.push(kv_row(key, peer.clone()));
     }
     if let Some(description) = &c.description {
-        rows.push(kv_row("For", description.clone()));
+        rows.push(kv_row("Description", description.clone()));
     }
     if let Some(note) = &c.payer_note {
         // A note can be long: it wraps under its title.
@@ -559,6 +559,17 @@ impl Component for MemoEditor {
         let colors = palette();
         let memo = memos.read().get(&self.txid).cloned();
 
+        if memo.is_none() && !editing() {
+            return rect()
+                .width(Size::fill())
+                .cross_align(Alignment::center())
+                .child(text_button("Add a memo", ACCENT, move || {
+                    text.set(String::new());
+                    editing.set(true);
+                }))
+                .into_element();
+        }
+
         let content = if editing() {
             let save = {
                 let txid = self.txid.clone();
@@ -626,15 +637,10 @@ impl Component for MemoEditor {
                 .child(
                     paragraph()
                         .width(Size::flex(1.))
-                        .color(if memo.is_some() {
-                            colors.text_primary
-                        } else {
-                            colors.text_secondary
-                        })
-                        .span(memo.unwrap_or_else(|| "Add a note to remember it by".to_string())),
+                        .span(memo.unwrap_or_default()),
                 )
                 .child(icon(lucide::pencil(), 18., colors.text_secondary))
         };
-        section("Memo", content)
+        section("Memo", content).into_element()
     }
 }

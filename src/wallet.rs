@@ -465,8 +465,19 @@ pub fn use_wallet_provider() -> Wallet {
                     }
                     match result {
                         Ok(cassis) => {
-                            model.write().cassis = Some(cassis);
+                            model.write().cassis = Some(cassis.clone());
                             wallet.refresh().await;
+                            // A payment the node claims shows in the history right away.
+                            let mut changes = cassis.watch_payments();
+                            while changes.changed().await.is_ok() {
+                                if model.peek_state().cassis.as_ref() != Some(&cassis) {
+                                    return;
+                                }
+                                // Edits come in bursts, take them all at once.
+                                async_io::Timer::after(Duration::from_millis(500)).await;
+                                changes.borrow_and_update();
+                                wallet.refresh().await;
+                            }
                         }
                         Err(error) => {
                             log::warn!("not on Cassis: {error}");

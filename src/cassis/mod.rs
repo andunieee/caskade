@@ -28,7 +28,7 @@ use serde_json::Value;
 use crate::ark::{Backend, HistoryEntry, TxKind, on_runtime};
 use htlc::ArkHtlcs;
 use portal::Portal;
-pub use portal::{Amount, LinkInvoice, LinkTerms, ReceiveLink};
+pub use portal::{Amount, LinkTerms};
 use store::{
     Direction, Extras, KnownUri, Order, Payment, PaymentStatus, RouteHop, Snapshot, Store,
     StoredInvoice,
@@ -503,14 +503,9 @@ impl Cassis {
     }
 
     /// A link to the wallet's payment portal for payers to scan, asking for `terms`.
-    pub async fn receive_link(&self, terms: LinkTerms) -> Result<ReceiveLink, String> {
+    pub async fn receive_link(&self, terms: LinkTerms) -> Result<String, String> {
         let portal = self.0.portal.clone();
         on_runtime(async move { portal.receive_link(terms).await }).await
-    }
-
-    /// The invoices the portal issued for `link`, oldest first.
-    pub fn link_invoices(&self, link: &ReceiveLink) -> Vec<LinkInvoice> {
-        self.0.portal.link_invoices(&link.params)
     }
 
     /// Whether the node has claimed the payment for `payment_hash`. The claim is in the store a
