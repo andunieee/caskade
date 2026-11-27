@@ -227,9 +227,7 @@ impl PaymentOffer {
             "Kind".to_string(),
             match receiver {
                 InvoiceReceiver::Direct(_) => "Direct: signed and paid at the payee",
-                InvoiceReceiver::Gateway(_) => {
-                    "Gateway: co-signed by the payee and their gateway"
-                }
+                InvoiceReceiver::Gateway(_) => "Gateway: co-signed by the payee and their gateway",
                 InvoiceReceiver::Delegated(_) => {
                     "Delegated: issued by a gateway under the payee's standing authorization"
                 }

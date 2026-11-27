@@ -87,9 +87,9 @@ impl Component for ReceiveScreen {
 
         let amount_status = match (amount_error, amount) {
             (Some(error), _) => Some(error.to_string()),
-            (None, None) if in_fiat() => {
-                Some(format!("Payer enters {currency}, converted at payment time"))
-            }
+            (None, None) if in_fiat() => Some(format!(
+                "Payer enters {currency}, converted at payment time"
+            )),
             (None, None) => None,
             (None, Some(Amount::Sats(sats))) => Some(format!(
                 "{} {}",
@@ -252,11 +252,7 @@ impl Component for ReceiveScreen {
                             .maybe_child(payer_chooses.then(divider))
                             .child(option_row(
                                 "Allow reuse",
-                                if reusable {
-                                    "Each scan starts a new payment"
-                                } else {
-                                    "Re-scanning reopens the same payment"
-                                },
+                                Some("Can be paid multiple times and saved by payers"),
                                 Switch::new(WritableSetter::new(reusable, move |on| {
                                     reuse.set(Some(on))
                                 }))

@@ -97,9 +97,7 @@ impl Component for TransactionScreen {
         let (title, explanation) = match &tx.cassis {
             Some(c) if c.refund => (
                 "Cassis refund",
-                Some(
-                    "A Cassis payment that did not go through, taken back once its HTLC expired.",
-                ),
+                Some("A Cassis payment that did not go through, taken back once its HTLC expired."),
             ),
             Some(c)
                 if c.direction == Direction::Received

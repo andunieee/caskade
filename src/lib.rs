@@ -7,6 +7,7 @@ mod format;
 mod frozen;
 mod icons;
 mod insets;
+mod motion;
 mod onchain;
 mod picture;
 mod price;

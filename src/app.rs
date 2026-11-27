@@ -5,6 +5,7 @@ use freya::{icons::lucide, prelude::*, router::*};
 use crate::{
     ark::{HistoryEntry, TxKind},
     format::format_amount,
+    motion::{Appear, use_press},
     screens::*,
     state::Settings,
     ui::{ACCENT, Memos, POSITIVE, icon, icon_badge, palette, use_fiat, use_settings},
@@ -117,6 +118,7 @@ impl Component for Shell {
         let wide = width >= SIDEBAR_BREAKPOINT;
         let wallet = use_wallet();
         let order = use_open_order_provider();
+        let route = use_route::<Route>();
         // The order flow stays open while its page or one of its payments shows.
         use_side_effect(move || {
             let route = RouterContext::get().current::<Route>();
@@ -130,7 +132,14 @@ impl Component for Shell {
         let content = rect()
             .width(if wide { Size::flex(1.) } else { Size::fill() })
             .height(if wide { Size::fill() } else { Size::flex(1.) })
-            .child(Outlet::<Route>::new())
+            // Each page comes in as it opens.
+            .child(
+                Appear::new(Outlet::<Route>::new())
+                    .expanded()
+                    .rise(12.)
+                    .duration(240)
+                    .key(route.to_string()),
+            )
             .child(ArrivalToast);
 
         rect()
@@ -255,47 +264,51 @@ impl Component for ArrivalToast {
             .position(Position::new_absolute().top(12.).left(16.).right(16.))
             .width(Size::func(|ctx| Some(ctx.parent - 32.)))
             .child(
-                rect()
-                    .horizontal()
-                    .width(Size::fill())
-                    .content(Content::flex())
-                    .cross_align(Alignment::center())
-                    .spacing(12.)
-                    .padding((12., 14.))
-                    .corner_radius(16.)
-                    .background(colors.surface_primary)
-                    .shadow((0., 4., 16., 0., Color::BLACK.with_a(60)))
-                    .cursor(CursorIcon::Pointer)
-                    .on_press(move |_| {
-                        shown.set(None);
-                        if let Some(txid) = single.clone() {
-                            let _ = RouterContext::get().push(Route::Transaction { txid });
-                        }
-                    })
-                    .child(icon_badge(
-                        lucide::arrow_down_left(),
-                        36.,
-                        POSITIVE,
-                        POSITIVE.with_a(40),
-                    ))
-                    .child(
-                        rect()
-                            .width(Size::flex(1.))
-                            .spacing(2.)
-                            .child(label().font_weight(FontWeight::BOLD).text(format!(
-                                "Received {} {}",
-                                format_amount(total, unit),
-                                fiat.approx(total)
-                            )))
-                            .child(
-                                label()
-                                    .font_size(12.)
-                                    .color(colors.text_secondary)
-                                    .max_lines(1)
-                                    .text_overflow(TextOverflow::Ellipsis)
-                                    .text(detail),
-                            ),
-                    ),
+                Appear::new(
+                    rect()
+                        .horizontal()
+                        .width(Size::fill())
+                        .content(Content::flex())
+                        .cross_align(Alignment::center())
+                        .spacing(12.)
+                        .padding((12., 14.))
+                        .corner_radius(16.)
+                        .background(colors.surface_primary)
+                        .shadow((0., 4., 16., 0., Color::BLACK.with_a(60)))
+                        .cursor(CursorIcon::Pointer)
+                        .on_press(move |_| {
+                            shown.set(None);
+                            if let Some(txid) = single.clone() {
+                                let _ = RouterContext::get().push(Route::Transaction { txid });
+                            }
+                        })
+                        .child(icon_badge(
+                            lucide::arrow_down_left(),
+                            36.,
+                            POSITIVE,
+                            POSITIVE.with_a(40),
+                        ))
+                        .child(
+                            rect()
+                                .width(Size::flex(1.))
+                                .spacing(2.)
+                                .child(label().font_weight(FontWeight::BOLD).text(format!(
+                                    "Received {} {}",
+                                    format_amount(total, unit),
+                                    fiat.approx(total)
+                                )))
+                                .child(
+                                    label()
+                                        .font_size(12.)
+                                        .color(colors.text_secondary)
+                                        .max_lines(1)
+                                        .text_overflow(TextOverflow::Ellipsis)
+                                        .text(detail),
+                                ),
+                        ),
+                )
+                .rise(-16.)
+                .key(arrival.id),
             )
             .into_element()
     }
@@ -415,6 +428,7 @@ impl Component for NavTab {
     fn render(&self) -> impl IntoElement {
         let current = use_route::<Route>();
         let colors = palette();
+        let press = use_press();
         let sidebar = self.style == NavStyle::Sidebar;
 
         let active = match (&self.route, &current) {
@@ -429,7 +443,8 @@ impl Component for NavTab {
         };
         let route = self.route.clone();
 
-        let tab = rect()
+        let tab = press
+            .apply(rect())
             .corner_radius(12.)
             .background(if active && sidebar {
                 colors.surface_primary

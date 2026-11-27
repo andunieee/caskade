@@ -1,4 +1,4 @@
-use freya::{icons::lucide, prelude::*, router::RouterContext};
+use freya::{animation::*, icons::lucide, prelude::*, router::RouterContext};
 
 use crate::{
     app::Route,
@@ -6,12 +6,22 @@ use crate::{
     cassis::store::{Direction, Payment, PaymentStatus},
     format::*,
     icons::server_icon,
+    motion::{Appear, Pulse, on_creation, use_press},
     ui::*,
     wallet::{OpState, Status, use_wallet},
 };
 
 /// How many transactions the home screen shows; the Activity screen has them all.
 const LATEST: usize = 5;
+
+/// How far apart the rows of a list come in, and how many of them do before the rest come in
+/// together.
+const STAGGER_MS: u64 = 40;
+const STAGGERED: usize = 10;
+
+/// The two ends of the balance card's gradient.
+const CARD_FROM: Color = Color::from_rgb(167, 125, 250);
+const CARD_TO: Color = Color::from_rgb(101, 52, 214);
 
 /// The orders the activity shows payments by, for screenshots: the wallet there is not on Cassis.
 #[cfg(test)]
@@ -105,11 +115,11 @@ impl Component for TransactionList {
     fn render(&self) -> impl IntoElement {
         rect()
             .width(Size::fill())
-            .children(
-                self.transactions
-                    .iter()
-                    .map(|tx| TransactionRow::new(tx.clone()).key(&tx.txid)),
-            )
+            .children(self.transactions.iter().enumerate().map(|(i, tx)| {
+                Appear::new(TransactionRow { tx: tx.clone() })
+                    .delay(STAGGER_MS * i.min(STAGGERED) as u64)
+                    .key(&tx.txid)
+            }))
             .maybe(self.transactions.is_empty(), |el| {
                 el.child(
                     label()
@@ -252,13 +262,25 @@ impl Component for TopBar {
                             wallet.reconnect();
                         }
                     })
-                    .child(
-                        rect()
+                    .child({
+                        let dot_rect = rect()
                             .width(Size::px(8.))
                             .height(Size::px(8.))
                             .corner_radius(4.)
-                            .background(dot),
-                    )
+                            .background(dot);
+                        // Pulses while connecting or syncing, still once there.
+                        if dot == POSITIVE {
+                            dot_rect.into_element()
+                        } else {
+                            Pulse {
+                                content: dot_rect.into_element(),
+                                size: 8.,
+                                reach: 6.,
+                                color: dot,
+                            }
+                            .into_element()
+                        }
+                    })
                     .child(
                         label()
                             .font_size(12.)
@@ -425,20 +447,44 @@ impl Component for BalanceCard {
             }
         }
 
-        let main = format_amount(balance_sat, unit);
-        let fiat_text = fiat.approx(balance_sat);
+        // The balance counts its way to a new amount, and a band of light sweeps across the
+        // card when it shows and each time the amount changes.
+        let balances = use_previous_and_current(balance_sat);
+        let count = use_animation(move |conf| {
+            conf.on_change(OnChange::Rerun);
+            let _ = balances.read();
+            AnimNum::new(0., 1.)
+                .time(900)
+                .ease(Ease::Out)
+                .function(Function::Expo)
+        });
+        let shine = use_animation(move |conf| {
+            conf.on_creation(on_creation());
+            conf.on_change(OnChange::Rerun);
+            let _ = balances.read();
+            AnimNum::new(-30., 130.)
+                .time(1400)
+                .ease(Ease::InOut)
+                .function(Function::Sine)
+        });
+        let (from, to) = *balances.read();
+        let progress = count.get().value() as f64;
+        let shown_sat = if progress >= 1. || from == to {
+            to
+        } else {
+            from + ((to - from) as f64 * progress).round() as i64
+        };
+
+        let main = format_amount(shown_sat, unit);
+        let fiat_text = fiat.approx(shown_sat);
 
         rect()
             .width(Size::fill())
             .padding(22.)
             .spacing(6.)
             .corner_radius(24.)
-            .background(
-                LinearGradient::new()
-                    .angle(135.)
-                    .stop(((167, 125, 250), 0.))
-                    .stop(((101, 52, 214), 100.)),
-            )
+            .background(card_gradient(shine.get().value()))
+            .shadow((0., 10., 28., -10., CARD_TO.with_a(140)))
             .color(Color::WHITE)
             .child(
                 label()
@@ -467,57 +513,77 @@ impl Component for BalanceCard {
     }
 }
 
+/// The balance card's gradient, lit by a band of light `shine` percent of the way across it.
+fn card_gradient(shine: f32) -> LinearGradient {
+    const BAND: f32 = 18.;
+    let at = |x: f32| {
+        let glow = (1. - (x - shine).abs() / BAND).max(0.);
+        Color::lerp(
+            Color::lerp(CARD_FROM, CARD_TO, x / 100.),
+            Color::WHITE,
+            0.22 * glow,
+        )
+    };
+    let mut gradient = LinearGradient::new().angle(135.).stop((at(0.), 0.));
+    for x in [shine - BAND, shine, shine + BAND] {
+        if x > 0. && x < 100. {
+            gradient = gradient.stop((at(x), x));
+        }
+    }
+    gradient.stop((at(100.), 100.))
+}
+
 fn action_row() -> Rect {
     rect()
         .horizontal()
         .width(Size::fill())
         .content(Content::flex())
         .spacing(12.)
-        .child(action_button("Pay", lucide::scan_line(), Route::Send))
-        .child(action_button(
-            "Request",
-            lucide::arrow_down_left(),
-            Route::Receive,
-        ))
+        .child(ActionButton {
+            text: "Pay",
+            icon: lucide::scan_line(),
+            route: Route::Send,
+        })
+        .child(ActionButton {
+            text: "Request",
+            icon: lucide::arrow_down_left(),
+            route: Route::Receive,
+        })
 }
 
-fn action_button(text: &'static str, bytes: Bytes, route: Route) -> Rect {
-    let colors = palette();
-    rect()
-        .width(Size::flex(1.))
-        .horizontal()
-        .center()
-        .spacing(8.)
-        .padding(16.)
-        .corner_radius(16.)
-        .background(colors.surface_secondary)
-        .cursor(CursorIcon::Pointer)
-        .on_press(move |_| {
-            let _ = RouterContext::get().replace(route.clone());
-        })
-        .child(icon(bytes, 20., ACCENT))
-        .child(label().font_weight(FontWeight::BOLD).text(text))
+#[derive(PartialEq)]
+struct ActionButton {
+    text: &'static str,
+    icon: Bytes,
+    route: Route,
+}
+
+impl Component for ActionButton {
+    fn render(&self) -> impl IntoElement {
+        let colors = palette();
+        let press = use_press();
+        let route = self.route.clone();
+        press
+            .apply(rect())
+            .width(Size::flex(1.))
+            .horizontal()
+            .center()
+            .spacing(8.)
+            .padding(16.)
+            .corner_radius(16.)
+            .background(colors.surface_secondary)
+            .cursor(CursorIcon::Pointer)
+            .on_press(move |_| {
+                let _ = RouterContext::get().replace(route.clone());
+            })
+            .child(icon(self.icon.clone(), 20., ACCENT))
+            .child(label().font_weight(FontWeight::BOLD).text(self.text))
+    }
 }
 
 #[derive(PartialEq)]
 struct TransactionRow {
     tx: HistoryEntry,
-    key: DiffKey,
-}
-
-impl TransactionRow {
-    fn new(tx: HistoryEntry) -> Self {
-        Self {
-            tx,
-            key: DiffKey::None,
-        }
-    }
-}
-
-impl KeyExt for TransactionRow {
-    fn key_mut(&mut self) -> &mut DiffKey {
-        &mut self.key
-    }
 }
 
 impl Component for TransactionRow {
@@ -731,9 +797,5 @@ impl Component for TransactionRow {
                             .text(fiat),
                     ),
             )
-    }
-
-    fn render_key(&self) -> DiffKey {
-        self.key.clone().or(self.default_key())
     }
 }

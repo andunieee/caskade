@@ -2,6 +2,7 @@ use freya::{clipboard::Clipboard, icons::lucide, prelude::*, router::RouterConte
 
 use crate::{
     format::format_fiat,
+    motion::{Pop, Pulse, use_press},
     state::{Currency, Settings, Unit},
 };
 
@@ -204,34 +205,57 @@ pub fn press_key(text: &str, key: PadKey, unit: Unit) -> String {
     }
 }
 
-pub fn keypad_button(key: PadKey, mut on_press: impl FnMut(PadKey) + 'static) -> Rect {
-    let colors = palette();
-    rect()
-        .width(Size::flex(1.))
-        .height(Size::px(52.))
-        .center()
-        .corner_radius(14.)
-        .background(colors.surface_secondary)
-        .cursor(CursorIcon::Pointer)
-        .on_press(move |_| on_press(key))
-        .child(match key {
-            PadKey::Digit(d) => label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text(d.to_string())
-                .into_element(),
-            PadKey::DoubleZero => label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text("00")
-                .into_element(),
-            PadKey::Dot => label()
-                .font_size(22.)
-                .font_weight(FontWeight::BOLD)
-                .text(".")
-                .into_element(),
-            PadKey::Backspace => icon(lucide::delete(), 24., colors.text_primary).into_element(),
-        })
+pub fn keypad_button(key: PadKey, on_press: impl FnMut(PadKey) + 'static) -> Rect {
+    rect().width(Size::flex(1.)).child(KeypadButton {
+        key,
+        on_press: on_press.into(),
+    })
+}
+
+#[derive(PartialEq)]
+struct KeypadButton {
+    key: PadKey,
+    on_press: EventHandler<PadKey>,
+}
+
+impl Component for KeypadButton {
+    fn render(&self) -> impl IntoElement {
+        let colors = palette();
+        let press = use_press();
+        let key = self.key;
+        let on_press = self.on_press.clone();
+        press
+            .apply(rect())
+            .width(Size::fill())
+            .height(Size::px(52.))
+            .center()
+            .corner_radius(14.)
+            .background(colors.surface_secondary)
+            .cursor(CursorIcon::Pointer)
+            .on_press(move |_| on_press.call(key))
+            .child(keypad_label(key, colors.text_primary))
+    }
+}
+
+fn keypad_label(key: PadKey, color: Color) -> Element {
+    match key {
+        PadKey::Digit(d) => label()
+            .font_size(22.)
+            .font_weight(FontWeight::BOLD)
+            .text(d.to_string())
+            .into_element(),
+        PadKey::DoubleZero => label()
+            .font_size(22.)
+            .font_weight(FontWeight::BOLD)
+            .text("00")
+            .into_element(),
+        PadKey::Dot => label()
+            .font_size(22.)
+            .font_weight(FontWeight::BOLD)
+            .text(".")
+            .into_element(),
+        PadKey::Backspace => icon(lucide::delete(), 24., color).into_element(),
+    }
 }
 
 /// A large, tinted mark at the top of a payment screen: its icon, the state the payment is in,
@@ -242,6 +266,7 @@ pub fn status_hero(
     title: impl Into<String>,
     detail: Option<String>,
 ) -> Rect {
+    let badge = Pop(icon_badge(bytes, 72., color, color.with_a(40)).into_element());
     rect()
         .width(Size::fill())
         .center()
@@ -249,7 +274,18 @@ pub fn status_hero(
         .padding((20., 16.))
         .corner_radius(18.)
         .background(color.with_a(24))
-        .child(icon_badge(bytes, 72., color, color.with_a(40)))
+        // A pending payment keeps pulsing until it settles.
+        .child(if color == ACCENT {
+            Pulse {
+                content: badge.into_element(),
+                size: 72.,
+                reach: 14.,
+                color,
+            }
+            .into_element()
+        } else {
+            badge.into_element()
+        })
         .child(
             label()
                 .font_size(22.)
@@ -326,8 +362,10 @@ impl Component for CopyButton {
     fn render(&self) -> impl IntoElement {
         let mut copied = use_state(|| false);
         let colors = palette();
+        let press = use_press();
         let text = self.text.clone();
-        rect()
+        press
+            .apply(rect())
             .padding(8.)
             .corner_radius(99.)
             .background(colors.surface_primary)
@@ -336,15 +374,11 @@ impl Component for CopyButton {
                 copy(&text);
                 copied.set(true);
             })
-            .child(icon(
-                if copied() {
-                    lucide::check()
-                } else {
-                    lucide::copy()
-                },
-                16.,
-                if copied() { POSITIVE } else { ACCENT },
-            ))
+            .child(if copied() {
+                Pop(icon(lucide::check(), 16., POSITIVE).into_element()).into_element()
+            } else {
+                icon(lucide::copy(), 16., ACCENT).into_element()
+            })
     }
 }
 

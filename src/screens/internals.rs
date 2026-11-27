@@ -662,7 +662,9 @@ impl Component for Claim {
             .width(Size::fill())
             .spacing(8.)
             .padding((10., 0., 10., 0.))
-            .child(hint("Sweep expired deposits and exited VTXOs directly to an onchain address."))
+            .child(hint(
+                "Sweep expired deposits and exited VTXOs directly to an onchain address.",
+            ))
             .maybe_child(summary)
             .child(label().text("Send to"))
             .child(

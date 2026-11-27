@@ -6,7 +6,10 @@ use freya_hypereffect::{
     Skin,
 };
 
-use crate::ui::{ACCENT, NEGATIVE, icon, palette};
+use crate::{
+    motion::use_press,
+    ui::{ACCENT, NEGATIVE, icon, palette},
+};
 
 /// The look of a COP page: the wallet's surfaces, buttons as wide as their label, the wallet's
 /// accent for the main action.
@@ -161,6 +164,7 @@ impl Component for SkinButton {
     fn render(&self) -> impl IntoElement {
         let colors = palette();
         let mut hovering = use_state(|| false);
+        let press = use_press();
         let (background, hover, text) = match self.variant {
             ButtonVariant::Primary => (ACCENT, ACCENT.with_a(215), colors.text_inverse),
             ButtonVariant::Danger => (NEGATIVE, NEGATIVE.with_a(215), colors.text_inverse),
@@ -176,6 +180,7 @@ impl Component for SkinButton {
         // the page reads as a bar more than as a button. Short labels (`+`) still make a button
         // a finger can hit, but no wider: rows of them have to fit next to the rest.
         rect()
+            .maybe(self.enabled, |el| press.apply(el))
             .min_width(Size::px(44.))
             .padding((12., 16.))
             .corner_radius(12.)
