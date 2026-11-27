@@ -21,7 +21,7 @@ use std::{
 use bip39::Mnemonic;
 use bitcoin::hashes::{Hash, sha256};
 use cassis_core::routing::HopId;
-use cassis_core::{Invoice, NetworkId, keys::NodeKeys, sats_for_msat, unix_now};
+use cassis_core::{Invoice, InvoiceReceiver, NetworkId, keys::NodeKeys, sats_for_msat, unix_now};
 use cassis_wallet::{Node, NodeConfig, db::TransactionHash, node::PayRoute};
 use serde_json::Value;
 
@@ -216,6 +216,79 @@ pub struct PaymentOffer {
 impl PaymentOffer {
     pub fn payment_hash(&self) -> String {
         self.invoice.body.payment_hash.to_string()
+    }
+
+    /// Everything the invoice says, field by field, as names and values.
+    pub fn fields(&self) -> Vec<(String, String)> {
+        let body = &self.invoice.body;
+        let receiver = &self.invoice.receiver;
+        let mut fields = vec![(
+            "Kind".to_string(),
+            match receiver {
+                InvoiceReceiver::Direct(_) => "Direct: signed and paid at the payee",
+                InvoiceReceiver::Gateway(_) => {
+                    "Gateway: signed by a gateway paid in the payee's place, and the payee"
+                }
+                InvoiceReceiver::Delegated(_) => {
+                    "Delegated: issued by a gateway under the payee's standing authorization"
+                }
+            }
+            .to_string(),
+        )];
+        fields.push(("Payee".into(), receiver.payee().to_string()));
+        if let Some(gateway) = receiver.gateway() {
+            fields.push(("Gateway".into(), gateway.to_string()));
+        }
+        if let InvoiceReceiver::Delegated(delegated) = receiver {
+            fields.push((
+                "Preimage server".into(),
+                delegated.preimage_server.to_string(),
+            ));
+        }
+        fields.push(("Payment hash".into(), body.payment_hash.to_string()));
+        fields.push(("Amount".into(), format!("{} msat", body.amount_msat)));
+        fields.push((
+            "Expires".into(),
+            format!(
+                "{} ({})",
+                crate::format::format_time(body.expires_at as i64),
+                body.expires_at
+            ),
+        ));
+        if let Some(description) = &body.description {
+            fields.push(("Description".into(), description.clone()));
+        }
+        for entry in &body.networks {
+            let network = entry.target.network();
+            fields.push((
+                format!("Pay on {}", crate::format::network_name(&network.0)),
+                format!(
+                    "Lock to {}, in an HTLC that expires at least {} s after the claim",
+                    entry.target.target_string(),
+                    self.invoice.incoming_delta_for(network)
+                ),
+            ));
+        }
+        if let Some(relay) = &body.iroh_relay {
+            fields.push(("Relay".into(), relay.clone()));
+        }
+        if let Some(metadata) = &body.metadata {
+            let hex: String = metadata
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            fields.push((
+                format!("Metadata ({} bytes)", metadata.as_bytes().len()),
+                hex,
+            ));
+        }
+        fields
+    }
+
+    /// The invoice as it was sent, indented.
+    pub fn json(&self) -> String {
+        serde_json::to_string_pretty(&self.invoice).unwrap_or_default()
     }
 }
 

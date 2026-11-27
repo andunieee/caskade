@@ -816,6 +816,7 @@ impl Component for PayCard {
 
         // The route to pay over, picked among the others after a failed attempt.
         let chosen = use_state(|| None::<RouteOption>);
+        let mut show_invoice = use_state(|| false);
 
         let op = wallet.operation().filter(|op| Some(op.id) == my_op());
         let running = op.as_ref().is_some_and(|op| op.state == OpState::Running);
@@ -969,6 +970,16 @@ impl Component for PayCard {
                     )
                     .child(kv_row("Expires", format_time(offer.expires_at as i64))),
             )
+            .child(
+                wide_button(if show_invoice() {
+                    "Hide invoice details"
+                } else {
+                    "Show invoice details"
+                })
+                .flat()
+                .on_press(move |_| show_invoice.toggle()),
+            )
+            .maybe_child(show_invoice().then(|| invoice_details(&offer)))
             .maybe_child((!offer.direct && !failed && !running).then(|| RouteChoice {
                 offer: offer.clone(),
                 chosen,
@@ -1010,6 +1021,15 @@ impl Component for PayCard {
             )
             .into_element()
     }
+}
+
+/// Everything the invoice says, and the invoice itself, to check or copy.
+fn invoice_details(offer: &PaymentOffer) -> Rect {
+    let mut details = rect().width(Size::fill());
+    for (name, value) in offer.fields() {
+        details = details.child(copyable_row(name, &value));
+    }
+    details.child(copyable_row("Invoice", &offer.json()))
 }
 
 /// The routes an invoice can be paid over, to pick one from; after a failed attempt, the ones
