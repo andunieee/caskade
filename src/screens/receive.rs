@@ -47,6 +47,8 @@ impl Component for ReceiveScreen {
         let mut in_fiat = use_state(|| false);
         let mut with_identity = use_state(|| false);
         let mut with_note = use_state(|| false);
+        // Unset until switched: it then follows what the link asks for.
+        let mut reuse = use_state(|| None::<bool>);
         let snapshot = wallet.snapshot();
         let colors = palette();
 
@@ -71,11 +73,14 @@ impl Component for ReceiveScreen {
         };
         let payer_chooses = amount.is_none() && amount_error.is_none();
         let has_identity = !identity.is_empty();
+        // A link that shows who is paid and lets the payer choose suits being printed and shared.
+        let reusable = reuse().unwrap_or(payer_chooses && has_identity);
         let terms = LinkTerms {
             amount,
             description: Some(memo.read().trim().to_string()).filter(|m| !m.is_empty()),
             identity: payer_chooses && has_identity && with_identity(),
             note: payer_chooses && with_note(),
+            reuse: reusable,
         };
 
         let amount_status = match (amount_error, amount) {
@@ -208,35 +213,52 @@ impl Component for ReceiveScreen {
                             .width(Size::fill())
                             .placeholder("What it is for (optional)")
                     }))
-                    .maybe_child((on_cassis && payer_chooses).then(|| {
+                    .maybe_child(on_cassis.then(|| {
                         rect()
                             .width(Size::fill())
                             .background(colors.surface_secondary)
                             .corner_radius(16.)
                             .padding((4., 14.))
-                            .child(option_row(
-                                "Include identity",
-                                if has_identity {
-                                    "Show the payer your name and picture"
-                                } else {
-                                    "Set up a name or picture in Settings first"
-                                },
-                                Switch::new(WritableSetter::new(
-                                    has_identity && with_identity(),
-                                    move |on| with_identity.set(on),
-                                ))
-                                .enabled(has_identity)
-                                .cursor(CursorIcon::Pointer),
-                            ))
-                            .maybe_child((has_identity && with_identity()).then(|| {
-                                identity_sample(identity.name.clone(), identity.picture.clone())
+                            .maybe_child(payer_chooses.then(|| {
+                                option_row(
+                                    "Include identity",
+                                    if has_identity {
+                                        "Show the payer your name and picture"
+                                    } else {
+                                        "Set up a name or picture in Settings first"
+                                    },
+                                    Switch::new(WritableSetter::new(
+                                        has_identity && with_identity(),
+                                        move |on| with_identity.set(on),
+                                    ))
+                                    .enabled(has_identity)
+                                    .cursor(CursorIcon::Pointer),
+                                )
                             }))
-                            .child(divider())
+                            .maybe_child((payer_chooses && has_identity && with_identity()).then(
+                                || identity_sample(identity.name.clone(), identity.picture.clone()),
+                            ))
+                            .maybe_child(payer_chooses.then(divider))
+                            .maybe_child(payer_chooses.then(|| {
+                                option_row(
+                                    "Let the payer leave a note",
+                                    "Kept with the payment, not in the invoice",
+                                    Switch::new(WritableSetter::new(with_note(), move |on| {
+                                        with_note.set(on)
+                                    }))
+                                    .cursor(CursorIcon::Pointer),
+                                )
+                            }))
+                            .maybe_child(payer_chooses.then(divider))
                             .child(option_row(
-                                "Let the payer leave a note",
-                                "Kept with the payment, not in the invoice",
-                                Switch::new(WritableSetter::new(with_note(), move |on| {
-                                    with_note.set(on)
+                                "Allow reuse",
+                                if reusable {
+                                    "Each scan starts a new payment"
+                                } else {
+                                    "Scanning it again goes back to the same payment"
+                                },
+                                Switch::new(WritableSetter::new(reusable, move |on| {
+                                    reuse.set(Some(on))
                                 }))
                                 .cursor(CursorIcon::Pointer),
                             ))
