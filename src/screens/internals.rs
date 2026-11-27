@@ -185,7 +185,7 @@ impl Component for InternalsScreen {
                                     .width(Size::fill())
                                     .spacing(8.)
                                     .padding((10., 0., 6., 0.))
-                                    .child(hint("VTXOs renew automatically before they expire while the app is open. Tap VTXOs to renew them now."))
+                                    .child(hint("VTXOs renew automatically while the app is open. Tap outputs above to select and renew them early."))
                                     .maybe_child((!fee_text.is_empty()).then(|| hint(fee_text)))
                                     .child(
                                         Button::new()
@@ -662,7 +662,7 @@ impl Component for Claim {
             .width(Size::fill())
             .spacing(8.)
             .padding((10., 0., 10., 0.))
-            .child(hint("Deposits that missed their batch window and VTXOs past their exit delay are spent straight onchain, without the server."))
+            .child(hint("Sweep expired deposits and exited VTXOs directly to an onchain address."))
             .maybe_child(summary)
             .child(label().text("Send to"))
             .child(

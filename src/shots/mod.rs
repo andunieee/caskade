@@ -17,29 +17,33 @@ use crate::{
     ark::{HistoryEntry, Server, Snapshot, TxKind, Vtxo, VtxoStatus},
     cassis::{
         CassisInfo,
-        store::{Direction, PaymentStatus},
+        store::{Direction, Order, PaymentStatus},
     },
     price::Prices,
-    screens::{DemoOrder, OnboardingScreen, PendingOrder},
+    screens::{DemoOrder, DemoOrders, PendingOrder},
     state::{Currency, Settings},
     ui::Memos,
     wallet::{Status, use_fake_wallet},
 };
 
 const NIMBUS: &str = "Nimbus Cloud";
+const JONAS: &str = "Jonas Weber";
+const ANGELINA: &str = "Angelina Ruiz";
 const NIMBUS_ENDPOINT: &str = "8c41f0e27a9b3d56c1e48f2a07b9d63e5f1a2c84b7e09d3f6a5c2b1e8d7f4a90";
+const PAY_ADDRESS: &str =
+    "ark1qq6x0z7m4k2w8c5n3v9p1s7d4f6g8h2j5l0t3r6y9u2e4i7o0a3s6d9f2g5h8j1k4l7z0x3c6v9b2n5m8";
 
 /// The screens to draw; each is drawn at both sizes.
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
-    Welcome,
+    Pay,
     Home,
     Activity,
     Order,
 }
 
 const SCENES: [(Scene, &str); 4] = [
-    (Scene::Welcome, "welcome"),
+    (Scene::Pay, "pay"),
     (Scene::Home, "home"),
     (Scene::Activity, "activity"),
     (Scene::Order, "order"),
@@ -85,17 +89,9 @@ fn shot(scene: Scene) -> Element {
     use_provide_context(move || PendingOrder(pending));
     let memos = use_state(memos);
     use_provide_context(move || Memos(memos));
+    use_provide_context(|| DemoOrders(orders()));
     let prices = Prices::of(Currency::Usd, 96_420.);
 
-    if scene == Scene::Welcome {
-        use_fake_wallet(Status::NoWallet, None, prices);
-        return rect()
-            .expanded()
-            .theme_background()
-            .theme_color()
-            .child(OnboardingScreen)
-            .into_element();
-    }
     use_fake_wallet(Status::Ready, Some(snapshot()), prices);
     let host: SharedHost = use_hook(|| {
         let mut host = ClientHost::new(|_| {});
@@ -108,7 +104,12 @@ fn shot(scene: Scene) -> Element {
         host: host.clone(),
     });
     let route = match scene {
-        Scene::Home | Scene::Welcome => Route::Home,
+        Scene::Pay => Route::Pay {
+            kind: "ark".to_string(),
+            address: PAY_ADDRESS.to_string(),
+            amount: 21_000,
+        },
+        Scene::Home => Route::Home,
         Scene::Activity => Route::Activity,
         Scene::Order => Route::Order,
     };
@@ -168,6 +169,11 @@ fn snapshot() -> Snapshot {
     }
 }
 
+/// The session of the order the payment `seed` was made in.
+fn session(seed: u8) -> String {
+    txid(seed.wrapping_add(50))
+}
+
 /// A Cassis payment the wallet sent, `hours` ago.
 fn paid(seed: u8, hours: i64, sat: u64, peer: &str, description: &str) -> HistoryEntry {
     HistoryEntry {
@@ -187,7 +193,7 @@ fn paid(seed: u8, hours: i64, sat: u64, peer: &str, description: &str) -> Histor
             peer: Some(peer.to_string()),
             error: None,
             refund: false,
-            cop_session: Some(txid(seed.wrapping_add(50))),
+            cop_session: Some(session(seed)),
             txid: Some(txid(seed)),
             refund_txid: None,
             refund_at: None,
@@ -215,9 +221,11 @@ fn ark(seed: u8, hours: i64, kind: TxKind, amount_sat: i64) -> HistoryEntry {
 fn history() -> Vec<HistoryEntry> {
     vec![
         paid(1, 1, 21_000, NIMBUS, "Pro plan, December"),
+        paid(9, 3, 8_200, ANGELINA, "Cinema tickets"),
         paid(2, 5, 6_400, "Lighthouse Coffee", "2 flat whites, table 4"),
         ark(3, 26, TxKind::Ark, 250_000),
         ark(4, 49, TxKind::Ark, -40_000),
+        paid(10, 60, 480_000, JONAS, "Rent, December"),
         paid(
             5,
             73,
@@ -234,14 +242,51 @@ fn history() -> Vec<HistoryEntry> {
 /// The user's own notes, on some of [`history`].
 fn memos() -> BTreeMap<String, String> {
     BTreeMap::from([
-        (txid(3), "Maya, her half of the rent".to_string()),
+        (txid(3), "Sold my old bike".to_string()),
+        (txid(9), "Cinema tickets".to_string()),
+        (txid(10), "Rent, my half".to_string()),
         (txid(5), "Birthday present for dad".to_string()),
     ])
 }
 
+/// The orders [`history`]'s Cassis payments were made in: who the servers said they were.
+fn orders() -> Vec<Order> {
+    let order = |seed: u8, name: &str, icon: String| Order {
+        session: session(seed),
+        uri: format!("cop://{}", txid(seed.wrapping_add(150))),
+        name: Some(name.to_string()),
+        description: None,
+        icon: Some(icon),
+        last_opened: 0,
+        single_use: false,
+    };
+    vec![
+        order(1, NIMBUS, png(include_bytes!("nimbus.png"))),
+        // Friends' own wallets, whose links show their names and pictures.
+        order(9, ANGELINA, jpeg(include_bytes!("angelina.jpg"))),
+        order(10, JONAS, jpeg(include_bytes!("jonas.jpg"))),
+        order(
+            2,
+            "Lighthouse Coffee",
+            png(include_bytes!("lighthouse.png")),
+        ),
+        order(5, "Satoshi's Bookshop", png(include_bytes!("bookshop.png"))),
+        order(6, "Relay Radio", png(include_bytes!("radio.png"))),
+        order(8, "Alpine Rail", png(include_bytes!("rail.png"))),
+    ]
+}
+
 fn png(bytes: &[u8]) -> String {
+    data_url("image/png", bytes)
+}
+
+fn jpeg(bytes: &[u8]) -> String {
+    data_url("image/jpeg", bytes)
+}
+
+fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!(
-        "data:image/png;base64,{}",
+        "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
 }
@@ -249,7 +294,6 @@ fn png(bytes: &[u8]) -> String {
 /// What Nimbus Cloud's server streams for a customer whose subscription is about to renew.
 fn renewal_page() -> String {
     let logo = png(include_bytes!("nimbus.png"));
-    let avatar = png(include_bytes!("avatar.png"));
     let mut lines = vec![
         format!(
             "metadata {}",
@@ -267,17 +311,8 @@ fn renewal_page() -> String {
 
     el(json!({"id": "who", "type": "row", "parent": "root", "align": "center"}));
     el(
-        json!({"id": "who-pic", "type": "image", "parent": "who", "variant": "avatar",
-        "src": avatar, "alt": "Maya Rodrigues"}),
-    );
-    el(json!({"id": "who-text", "type": "column", "parent": "who", "gap": "none"}));
-    el(
-        json!({"id": "who-name", "type": "text", "parent": "who-text", "variant": "h3",
-        "text": "Maya Rodrigues"}),
-    );
-    el(
-        json!({"id": "who-mail", "type": "text", "parent": "who-text", "variant": "caption",
-        "text": "maya@rodrigues.studio"}),
+        json!({"id": "who-name", "type": "text", "parent": "who", "variant": "h3",
+        "text": "Workshop"}),
     );
     el(
         json!({"id": "who-state", "type": "badge", "parent": "who", "variant": "success",

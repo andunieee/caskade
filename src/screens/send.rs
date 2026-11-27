@@ -91,7 +91,6 @@ impl Component for SendScreen {
         let resolving = use_state(|| false);
         let live = use_state(|| false);
         let pending_order = use_pending_order();
-        let colors = palette();
         let network = Network::CURRENT;
         let has_manual = !manual.read().trim().is_empty();
         let opener = Opener {
@@ -126,18 +125,11 @@ impl Component for SendScreen {
                     .padding((4., 16., 24., 16.))
                     .spacing(16.)
                     .cross_align(Alignment::center())
-                    .child(Viewfinder {
+                    .maybe_child(cfg!(target_os = "android").then(|| Viewfinder {
                         size: VIEWFINDER,
                         live: live(),
                         toggle: Some(live),
-                    })
-                    .child(label().font_size(13.).color(colors.text_secondary).text(
-                        if cfg!(target_os = "android") {
-                            "Tap the viewfinder to scan an address or an order."
-                        } else {
-                            "Scanning is only available on Android. Paste an address instead."
-                        },
-                    ))
+                    }))
                     .child(
                         Button::new()
                             .cursor(CursorIcon::Pointer)
@@ -159,22 +151,6 @@ impl Component for SendScreen {
                                     .child(icon(lucide::clipboard_paste(), 18., Color::WHITE))
                                     .child("Paste"),
                             ),
-                    )
-                    .child(
-                        rect()
-                            .horizontal()
-                            .width(Size::fill())
-                            .content(Content::flex())
-                            .cross_align(Alignment::center())
-                            .spacing(10.)
-                            .child(rect().width(Size::flex(1.)).child(divider()))
-                            .child(
-                                label()
-                                    .font_size(12.)
-                                    .color(colors.text_secondary)
-                                    .text("or enter manually"),
-                            )
-                            .child(rect().width(Size::flex(1.)).child(divider())),
                     )
                     .child(
                         Input::new(manual)

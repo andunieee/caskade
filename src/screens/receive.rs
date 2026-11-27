@@ -86,24 +86,22 @@ impl Component for ReceiveScreen {
         };
 
         let amount_status = match (amount_error, amount) {
-            (Some(error), _) => error.to_string(),
-            (None, None) if in_fiat() => format!(
-                "The payer will type any amount in {currency}, and see it in sats at the rate of the moment"
-            ),
-            (None, None) => "The payer will choose any amount".to_string(),
-            (None, Some(Amount::Sats(sats))) => format!(
+            (Some(error), _) => Some(error.to_string()),
+            (None, None) if in_fiat() => {
+                Some(format!("Payer enters {currency}, converted at payment time"))
+            }
+            (None, None) => None,
+            (None, Some(Amount::Sats(sats))) => Some(format!(
                 "{} {}",
                 format_amount(sats as i64, unit),
                 fiat.approx(sats as i64)
-            ),
-            (None, Some(Amount::Fiat(value, currency))) => match fiat.price {
-                Some(price) => format!(
-                    "1 BTC = {} now, so {} is {}. The rate is taken again when the payer asks for the invoice.",
-                    format_fiat_value(price, currency),
-                    format_fiat_value(value, currency),
+            )),
+            (None, Some(Amount::Fiat(value, _))) => match fiat.price {
+                Some(price) => Some(format!(
+                    "≈ {} (converted when paid)",
                     format_amount((value / price * 100_000_000.).round() as i64, unit),
-                ),
-                None => "Waiting for the exchange rate…".to_string(),
+                )),
+                None => Some("Waiting for the exchange rate…".to_string()),
             },
         };
 
@@ -113,10 +111,7 @@ impl Component for ReceiveScreen {
                 Some(s.ark_address.clone()),
                 "Share this address to receive offchain payments from any Ark wallet. A bare address carries no amount.",
             ),
-            (Kind::Cassis, Some(_)) => (
-                None,
-                "Payers scan the link with a Cassis wallet and get an invoice from this app, on any network Cassis routes from. Keep the app open until you are paid: the link is answered from here.",
-            ),
+            (Kind::Cassis, Some(_)) => (None, "Scan with any Cassis wallet."),
         };
         let on_cassis = kind() == Kind::Cassis;
 
@@ -201,7 +196,7 @@ impl Component for ReceiveScreen {
                                     },
                                 ),
                             )
-                            .child(
+                            .maybe_child(amount_status.map(|status| {
                                 paragraph()
                                     .width(Size::fill())
                                     .font_size(12.)
@@ -210,8 +205,8 @@ impl Component for ReceiveScreen {
                                     } else {
                                         colors.text_secondary
                                     })
-                                    .span(amount_status),
-                            )
+                                    .span(status)
+                            }))
                     }))
                     .maybe_child(on_cassis.then(|| {
                         Input::new(memo)
@@ -247,7 +242,7 @@ impl Component for ReceiveScreen {
                             .maybe_child(payer_chooses.then(|| {
                                 option_row(
                                     "Let the payer leave a note",
-                                    "Kept with the payment, not in the invoice",
+                                    "Saved in your payment history",
                                     Switch::new(WritableSetter::new(with_note(), move |on| {
                                         with_note.set(on)
                                     }))
@@ -260,7 +255,7 @@ impl Component for ReceiveScreen {
                                 if reusable {
                                     "Each scan starts a new payment"
                                 } else {
-                                    "Scanning it again goes back to the same payment"
+                                    "Re-scanning reopens the same payment"
                                 },
                                 Switch::new(WritableSetter::new(reusable, move |on| {
                                     reuse.set(Some(on))

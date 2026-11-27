@@ -547,8 +547,7 @@ fn handle_event(
     if event.close_reason() == Some(SESSION_NOT_FOUND) {
         unpaid.set(None);
         sheet.set(Some(Sheet::Message(Err(
-            "The server no longer has this order. What the wallet paid or received in it stays \
-             in its history."
+            "The server no longer has this order. Any payments made in it are still in your history."
                 .to_string(),
         ))));
         return;
@@ -939,11 +938,7 @@ impl Component for PayCard {
                 lucide::loader(),
                 ACCENT,
                 "Payment pending",
-                Some(
-                    "Locking your coins and paying the invoice. You can close this, the payment \
-                     continues in the background."
-                        .to_string(),
-                ),
+                Some("You can close this—the payment will finish in the background.".to_string()),
             )),
             Some(OpState::Failed(error)) => Some(status_hero(
                 lucide::circle_alert(),

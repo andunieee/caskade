@@ -228,7 +228,7 @@ impl PaymentOffer {
             match receiver {
                 InvoiceReceiver::Direct(_) => "Direct: signed and paid at the payee",
                 InvoiceReceiver::Gateway(_) => {
-                    "Gateway: signed by a gateway paid in the payee's place, and the payee"
+                    "Gateway: co-signed by the payee and their gateway"
                 }
                 InvoiceReceiver::Delegated(_) => {
                     "Delegated: issued by a gateway under the payee's standing authorization"
@@ -262,12 +262,12 @@ impl PaymentOffer {
         for entry in &body.networks {
             let network = entry.target.network();
             fields.push((
-                format!("Pay on {}", crate::format::network_name(&network.0)),
                 format!(
-                    "Lock to {}, in an HTLC that expires at least {} s after the claim",
-                    entry.target.target_string(),
+                    "Pay on {} (min delta {}s)",
+                    crate::format::network_name(&network.0),
                     self.invoice.incoming_delta_for(network)
                 ),
+                entry.target.target_string(),
             ));
         }
         if let Some(relay) = &body.iroh_relay {

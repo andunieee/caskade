@@ -13,6 +13,11 @@ use crate::{
 /// How many transactions the home screen shows; the Activity screen has them all.
 const LATEST: usize = 5;
 
+/// The orders the activity shows payments by, for screenshots: the wallet there is not on Cassis.
+#[cfg(test)]
+#[derive(Clone)]
+pub struct DemoOrders(pub Vec<crate::cassis::store::Order>);
+
 #[derive(PartialEq)]
 pub struct HomeScreen;
 
@@ -526,7 +531,13 @@ impl Component for TransactionRow {
             .cassis
             .as_ref()
             .and_then(|c| c.cop_session.as_deref())
-            .and_then(|session| cassis.as_ref()?.order(session));
+            .and_then(|session| {
+                #[cfg(test)]
+                if let Some(DemoOrders(orders)) = try_consume_context::<DemoOrders>() {
+                    return orders.into_iter().find(|o| o.session == session);
+                }
+                cassis.as_ref()?.order(session)
+            });
         // Orders saved before their metadata was kept fall back to what their URI said.
         let known = order
             .as_ref()

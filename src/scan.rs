@@ -81,6 +81,12 @@ fn idle() -> Rect {
             64.,
             Color::from_af32rgb(0.15, 255, 255, 255),
         ))
+        .child(
+            label()
+                .font_size(13.)
+                .color(palette().text_secondary)
+                .text("Tap to scan"),
+        )
 }
 
 #[cfg(target_os = "android")]

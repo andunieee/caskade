@@ -73,44 +73,43 @@ impl Component for TransactionScreen {
             .as_ref()
             .is_some_and(|c| !c.refund && c.status == PaymentStatus::Failed);
         let (title, explanation) = match tx.kind {
-            TxKind::Ark if incoming => ("Received", "An offchain payment into this wallet."),
-            TxKind::Ark => ("Sent", "An offchain payment out of this wallet."),
+            TxKind::Ark if incoming => ("Received", None),
+            TxKind::Ark => ("Sent", None),
             TxKind::Boarding => (
                 "Deposit",
-                "Bitcoin sent onchain to the deposit address. It moves into Ark when it joins a batch.",
+                Some(
+                    "Bitcoin sent onchain to the deposit address. It moves into Ark when it joins a batch.",
+                ),
             ),
             TxKind::Settlement => (
                 "Settlement",
-                "Coins renewed or settled in an Ark batch. The id is the batch's onchain commitment transaction.",
+                Some(
+                    "Coins renewed or settled in an Ark batch. The id is the batch's onchain commitment transaction.",
+                ),
             ),
             TxKind::Offboard => (
                 "Onchain withdrawal",
-                "Coins sent onchain through an Ark batch. The id is the batch's commitment transaction.",
+                Some(
+                    "Coins sent onchain through an Ark batch. The id is the batch's commitment transaction.",
+                ),
             ),
         };
         let (title, explanation) = match &tx.cassis {
             Some(c) if c.refund => (
                 "Cassis refund",
-                "A Cassis payment that did not go through, taken back once its HTLC expired.",
+                Some(
+                    "A Cassis payment that did not go through, taken back once its HTLC expired.",
+                ),
             ),
             Some(c)
                 if c.direction == Direction::Received
                     && c.status == PaymentStatus::Pending
                     && c.txid.is_none() =>
             {
-                (
-                    "Payment request",
-                    "A Cassis invoice this wallet made. The payment shows here once it arrives.",
-                )
+                ("Payment request", None)
             }
-            Some(c) if c.direction == Direction::Received => (
-                "Received with Cassis",
-                "A Cassis payment into this wallet, claimed from the HTLC the payer locked to it.",
-            ),
-            Some(_) => (
-                "Sent with Cassis",
-                "A Cassis payment: the coins were locked in an HTLC the payee claims by revealing the payment's secret.",
-            ),
+            Some(c) if c.direction == Direction::Received => ("Received with Cassis", None),
+            Some(_) => ("Sent with Cassis", None),
             None => (title, explanation),
         };
         // A Cassis payment that never locked coins has no Ark transaction.
@@ -269,13 +268,13 @@ impl Component for TransactionScreen {
                             .and_then(|session| wallet.cassis()?.order(session))
                             .map(|order| order_details(order, pending_order)),
                     )
-                    .child(
+                    .maybe_child(explanation.map(|explanation| {
                         paragraph()
                             .width(Size::fill())
                             .font_size(13.)
                             .color(colors.text_secondary)
-                            .span(explanation),
-                    )
+                            .span(explanation)
+                    }))
                     .maybe_child(explorer.map(|url| {
                         let link = url.clone();
                         rect()
@@ -592,7 +591,7 @@ impl Component for MemoEditor {
                 .child(
                     Input::new(text)
                         .width(Size::fill())
-                        .placeholder("What it was for")
+                        .placeholder("Add a note…")
                         .on_submit(move |_| save()),
                 )
                 .child(

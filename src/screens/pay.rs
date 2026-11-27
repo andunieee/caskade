@@ -140,17 +140,13 @@ impl Component for PayScreen {
                                 .font_weight(FontWeight::BOLD)
                                 .text(op.kind.running_text()),
                         )
-                        .child(
+                        .maybe_child(onchain.then(|| {
                             paragraph()
                                 .width(Size::fill())
                                 .text_align(TextAlign::Center)
                                 .color(colors.text_secondary)
-                                .span(if onchain {
-                                    "Onchain payments join the next Ark batch, which can take a minute. You can leave this screen, the payment keeps going."
-                                } else {
-                                    "This only takes a moment."
-                                }),
-                        )
+                                .span("Onchain payments join the next Ark batch, which can take a minute. You can leave this screen, the payment keeps going.")
+                        }))
                         .into_element();
                 }
                 OpState::Failed(_) => {}
@@ -415,7 +411,7 @@ impl Component for PayScreen {
                             .width(Size::fill())
                             .font_size(13.)
                             .color(colors.text_secondary)
-                            .span("The fee is taken from the coins left in Ark, the recipient gets the full amount.")
+                            .span("The fee is taken from your remaining Ark balance; the recipient gets the full amount.")
                     }))
                     .maybe_child(fee_problem.map(|e| banner(e, NEGATIVE)))
                     .maybe_child(busy_error.read().clone().map(|e| banner(e, NEGATIVE)))

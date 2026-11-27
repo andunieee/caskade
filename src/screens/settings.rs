@@ -55,7 +55,7 @@ impl Component for SettingsScreen {
                                     .width(Size::fill())
                                     .child(setting_row(
                                         "Fiat currency",
-                                        "Used for conversions",
+                                        "",
                                         Select::new()
                                             .cursor(CursorIcon::Pointer)
                                             .selected_item(s.currency.to_string())
@@ -71,7 +71,7 @@ impl Component for SettingsScreen {
                                     .child(divider())
                                     .child(setting_row(
                                         "Bitcoin unit",
-                                        "How amounts are shown and typed",
+                                        "",
                                         SegmentedButton::new()
                                             .child(
                                                 ButtonSegment::new()
@@ -278,18 +278,7 @@ impl Component for IdentitySettings {
                         )
                         .into_element(),
                     })
-                    .child(
-                        rect()
-                            .width(Size::flex(1.))
-                            .spacing(2.)
-                            .child(label().text("Picture"))
-                            .child(
-                                label()
-                                    .font_size(12.)
-                                    .color(colors.text_secondary)
-                                    .text("Made small enough to send with your requests"),
-                            ),
-                    )
+                    .child(label().width(Size::flex(1.)).text("Picture"))
                     .child(if busy() {
                         CircularLoader::new().size(22.).into_element()
                     } else {
@@ -332,7 +321,7 @@ impl Component for IdentitySettings {
                     .child(
                         Input::new(name)
                             .width(Size::fill())
-                            .placeholder("How payers see you"),
+                            .placeholder("Your name"),
                     ),
             )
     }
@@ -364,10 +353,7 @@ impl Component for CassisSettings {
             (model.cassis.clone(), model.cassis_error.clone())
         };
         let (status, color) = match (&cassis, cassis_error) {
-            (Some(c), _) => (
-                format!("Paying and receiving on {}", c.network().0),
-                POSITIVE,
-            ),
+            (Some(c), _) => (format!("Connected to {}", c.network().0), POSITIVE),
             (None, Some(e)) => (format!("Not on Cassis: {e}"), NEGATIVE),
             (None, None) => ("Starting…".to_string(), ACCENT),
         };
