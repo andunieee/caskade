@@ -580,14 +580,20 @@ fn handle_event(
     }
 }
 
-fn overlay(content: impl Into<Element>) -> Rect {
+/// Dims the whole window behind `content`, which keeps clear of the system bars.
+fn overlay(insets: crate::insets::Insets, content: impl Into<Element>) -> Rect {
     rect()
         .layer(Layer::Overlay)
         .position(Position::new_global().top(0.).left(0.))
         .width(Size::window_percent(100.))
         .height(Size::window_percent(100.))
         .center()
-        .padding(16.)
+        .padding((
+            insets.top + 16.,
+            insets.right + 16.,
+            insets.bottom + 16.,
+            insets.left + 16.,
+        ))
         .background(Color::BLACK.with_a(170))
         .child(content)
 }
@@ -747,46 +753,72 @@ impl PartialEq for SheetView {
 impl Component for SheetView {
     fn render(&self) -> impl IntoElement {
         let colors = palette();
+        let insets = crate::insets::use_insets();
         let mut state = self.state;
-        let card = rect()
-            .vertical()
-            .width(Size::fill())
-            .max_width(Size::px(640.))
-            .padding(20.)
-            .spacing(14.)
-            .corner_radius(20.)
-            .background(colors.surface_secondary);
 
-        match &self.sheet {
-            Sheet::Pay { offer, memo } => overlay(card.child(PayCard {
+        let content = match &self.sheet {
+            Sheet::Pay { offer, memo } => PayCard {
                 offer: offer.clone(),
                 memo: memo.clone(),
                 state,
                 unpaid: self.unpaid,
                 peer: self.peer.clone(),
                 cop_session: self.session.borrow().session().to_string(),
-            })),
-            Sheet::Receive { request } => overlay(card.child(ReceiveCard {
+            }
+            .into_element(),
+            Sheet::Receive { request } => ReceiveCard {
                 request: request.clone(),
                 state,
                 receiving: self.receiving,
                 session: self.session.clone(),
                 peer: self.peer.clone(),
-            })),
+            }
+            .into_element(),
             Sheet::Message(result) => {
                 let (text, color) = match result {
                     Ok(t) => (t.clone(), POSITIVE),
                     Err(e) => (e.clone(), NEGATIVE),
                 };
-                overlay(
-                    card.child(banner(text, color)).child(
+                rect()
+                    .width(Size::fill())
+                    .spacing(14.)
+                    .child(banner(text, color))
+                    .child(
                         wide_button("Close")
                             .outline()
                             .on_press(move |_| state.set(None)),
-                    ),
-                )
+                    )
+                    .into_element()
             }
-        }
+        };
+
+        // The card is never taller than the window: what does not fit scrolls.
+        let room = (insets.top + insets.bottom + 32.).ceil() as i32;
+        overlay(
+            insets,
+            rect()
+                .width(Size::fill())
+                .max_width(Size::px(640.))
+                .corner_radius(20.)
+                .overflow(Overflow::Clip)
+                .background(colors.surface_secondary)
+                .child(
+                    ScrollView::new()
+                        .width(Size::fill())
+                        .height(Size::auto())
+                        .max_height(Size::func_data(
+                            move |ctx| Some(ctx.root - room as f32),
+                            &room,
+                        ))
+                        .child(
+                            rect()
+                                .width(Size::fill())
+                                .padding(20.)
+                                .spacing(14.)
+                                .child(content),
+                        ),
+                ),
+        )
     }
 }
 

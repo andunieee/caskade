@@ -32,6 +32,7 @@ impl Component for SettingsScreen {
         let mut theme = use_theme();
         let wallet = use_wallet();
         let mut dialog = use_state(|| None::<Dialog>);
+        let insets = crate::insets::use_insets();
         let s = settings.read().clone();
         let backed_up = wallet.model.read().backed_up;
 
@@ -137,7 +138,8 @@ impl Component for SettingsScreen {
                     .map(dialog(), |el, current| match current {
                         Dialog::SeedWarning => el
                             .child(PopupTitle::new("Before you continue".to_string()))
-                            .child(PopupContent::new().child(
+                            .child(popup_body(
+                                insets,
                                 "Your recovery phrase gives full access to your funds. Make sure nobody can see your screen, and never type it into a website or share it with anyone, including support.",
                             ))
                             .child(
@@ -160,7 +162,7 @@ impl Component for SettingsScreen {
                             ),
                         Dialog::Seed => el
                             .child(PopupTitle::new("Recovery phrase".to_string()))
-                            .child(PopupContent::new().child(stored_seed()))
+                            .child(popup_body(insets, stored_seed()))
                             .child(
                                 PopupButtons::new()
                                     .child(
@@ -179,12 +181,31 @@ impl Component for SettingsScreen {
                                             .child("I wrote it down"),
                                     ),
                             ),
-                        Dialog::Verify => el.child(PopupContent::new().child(VerifyStored {
-                            on_close: EventHandler::new(move |_| dialog.set(None)),
-                        })),
+                        Dialog::Verify => el.child(popup_body(
+                            insets,
+                            VerifyStored {
+                                on_close: EventHandler::new(move |_| dialog.set(None)),
+                            },
+                        )),
                     }),
             )
     }
+}
+
+/// The body of a popup, which scrolls when the window is too short for it.
+fn popup_body(insets: crate::insets::Insets, content: impl Into<Element>) -> PopupContent {
+    // Leaves room for the popup's title and buttons.
+    let room = (insets.top + insets.bottom + 180.).ceil() as i32;
+    PopupContent::new().child(
+        ScrollView::new()
+            .width(Size::fill())
+            .height(Size::auto())
+            .max_height(Size::func_data(
+                move |ctx| Some(ctx.root - room as f32),
+                &room,
+            ))
+            .child(content),
+    )
 }
 
 /// The name and picture the payment portal shows payers, for the requests that include them.
