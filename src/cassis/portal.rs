@@ -8,7 +8,8 @@
 //!   page at all. Without it the flow is *custom amount*: the page only asks the payer how much,
 //!   then sends the invoice for that;
 //! - `currency` (optional): the fiat currency `amount` is in, turned into sats at the price of the
-//!   moment the invoice is made. Without it `amount` is in sats;
+//!   moment the invoice is made. Without it `amount` is in sats. Without `amount`, the payer types
+//!   how much in that currency, and the page shows what it is in sats as they type;
 //! - `description` (optional): the invoice's description;
 //! - `identity=1` (optional): the portal shows the payer the name and picture of the settings;
 //! - `note=1` (optional): the page lets the payer leave a note, which comes back with the payment
@@ -33,7 +34,7 @@ use std::{
 
 use cassis_core::{Invoice, unix_now};
 use hypereffect::{
-    Action, Close, Handler, Map, Metadata, RendererMessage, ServerMessage, Value, json,
+    Action, Close, Handler, Map, Metadata, RendererMessage, ServerMessage, Value, cel, json,
     message::{encode_line, parse_line},
     vtree::{self, button, column, image, input, notice, row, text},
 };
@@ -95,6 +96,8 @@ impl Amount {
 pub struct LinkTerms {
     /// Without one, the payer chooses.
     pub amount: Option<Amount>,
+    /// The currency the payer types the amount in, when they choose it: sats without one.
+    pub currency: Option<Currency>,
     pub description: Option<String>,
     /// Show the payer the name and picture of the settings.
     pub identity: bool,
@@ -114,6 +117,8 @@ impl LinkTerms {
             if let Some(currency) = currency {
                 params.insert("currency".into(), currency);
             }
+        } else if let Some(currency) = self.currency {
+            params.insert("currency".into(), currency.to_string());
         }
         if let Some(description) = &self.description {
             params.insert("description".into(), description.clone());
@@ -296,6 +301,8 @@ impl Portal {
 /// What a link asks for, from the parameters of the `hello`.
 struct Ask {
     amount: Option<Amount>,
+    /// The currency the payer types the amount in, when they choose it.
+    currency: Option<Currency>,
     description: Option<String>,
     /// Who the payer is paying, when the link shows it.
     identity: Option<Identity>,
@@ -307,7 +314,16 @@ struct Ask {
 impl Ask {
     fn read(params: &BTreeMap<String, String>) -> Result<Self, String> {
         const INVALID: &str = "this link asks for no valid amount";
-        let amount = match (params.get("amount"), params.get("currency")) {
+        let currency = match params.get("currency") {
+            Some(currency) => Some(
+                Currency::ALL
+                    .into_iter()
+                    .find(|c| c.to_string().eq_ignore_ascii_case(currency))
+                    .ok_or("this link asks for a currency the wallet does not know")?,
+            ),
+            None => None,
+        };
+        let amount = match (params.get("amount"), currency) {
             (Some(amount), None) => Some(Amount::Sats(
                 amount
                     .parse()
@@ -316,10 +332,6 @@ impl Ask {
                     .ok_or(INVALID)?,
             )),
             (Some(amount), Some(currency)) => {
-                let currency = Currency::ALL
-                    .into_iter()
-                    .find(|c| c.to_string().eq_ignore_ascii_case(currency))
-                    .ok_or("this link asks for a currency the wallet does not know")?;
                 let value = amount
                     .parse::<f64>()
                     .ok()
@@ -331,6 +343,7 @@ impl Ask {
         };
         let flag = |key: &str| params.get(key).is_some_and(|v| v == "1");
         Ok(Self {
+            currency: currency.filter(|_| amount.is_none()),
             amount,
             description: params.get("description").filter(|d| !d.is_empty()).cloned(),
             identity: flag("identity")
@@ -390,6 +403,21 @@ fn encode(text: &str) -> String {
 fn note_of(value: Option<&Value>) -> Option<String> {
     let note = value?.as_str()?.trim();
     (!note.is_empty()).then(|| note.chars().take(MAX_NOTE_CHARS).collect())
+}
+
+/// An amount of fiat as the payer typed it, like [`amount_of`].
+fn fiat_of(value: Option<&Value>, currency: Currency) -> Option<f64> {
+    match value? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => crate::format::parse_fiat(s.trim(), currency),
+        _ => None,
+    }
+    .filter(|v| v.is_finite() && *v > 0.)
+}
+
+/// The sats a bitcoin is worth at `price`, the rate the page converts the payer's fiat at.
+fn sats_per_unit(price: f64) -> f64 {
+    100_000_000. / price
 }
 
 /// An amount as the payer typed it: a number input may send a number or a string.
@@ -525,10 +553,19 @@ impl Flow {
             // Custom amount: ask how much, then send the invoice for it.
             None => {
                 let (paid_tx, mut paid_rx) = tokio::sync::mpsc::unbounded_channel();
-                self.send(
-                    ServerMessage::signal(json!({"pay": {"amount": "", "note": ""}})).to_line(),
-                )
-                .await?;
+                let mut signals = json!({"pay": {"amount": "", "note": ""}});
+                // The rate the page shows the payer's fiat in sats at, as they type.
+                if let Some(currency) = ask.currency {
+                    match crate::price::current(currency).await {
+                        Ok(price) => signals["rate"] = json!(sats_per_unit(price)),
+                        Err(error) => {
+                            return self
+                                .fail(format!("No exchange rate right now: {error}"), &mut lines)
+                                .await;
+                        }
+                    }
+                }
+                self.send(ServerMessage::signal(signals).to_line()).await?;
                 let status = earlier.map_or(Status::None, |s| s.status);
                 self.redraw(&ask, status.clone()).await?;
                 if let (Status::Sent(sats), Some(invoice)) = (status, earlier_invoice) {
@@ -581,10 +618,33 @@ impl Flow {
             log::debug!("portal: unknown action {}", action.name);
             return Ok(());
         }
-        let Some(sats) = amount_of(action.signal("pay.amount")) else {
-            return self
-                .redraw(ask, Status::Error("Type how many sats to pay.".into()))
-                .await;
+        let typed = action.signal("pay.amount");
+        let sats = match ask.currency {
+            None => amount_of(typed),
+            // The rate of the moment, which the page is told of too.
+            Some(currency) => match fiat_of(typed, currency) {
+                Some(value) => match crate::price::current(currency).await {
+                    Ok(price) => {
+                        let rate = sats_per_unit(price);
+                        self.send(ServerMessage::signal(json!({ "rate": rate })).to_line())
+                            .await?;
+                        Some((value * rate).round() as u64).filter(|sats| *sats > 0)
+                    }
+                    Err(error) => {
+                        let error = format!("No exchange rate right now: {error}");
+                        return self.redraw(ask, Status::Error(error)).await;
+                    }
+                },
+                None => None,
+            },
+        };
+        let Some(sats) = sats else {
+            let hint = match ask.currency {
+                Some(Currency::Jpy) => "Type how much to pay, in whole JPY.".to_string(),
+                Some(currency) => format!("Type how much to pay, in {currency}."),
+                None => "Type how many sats to pay.".to_string(),
+            };
+            return self.redraw(ask, Status::Error(hint)).await;
         };
         let note = ask
             .note
@@ -653,6 +713,11 @@ async fn drain(lines: &mut tokio::io::Lines<BufReader<RecvStream>>) -> Result<()
     Ok(())
 }
 
+/// What the payer's fiat is in sats at the rate the page was told of, while it reads as an amount.
+const IN_SATS: &str = "string(s.pay.amount).replace(',', '.').matches('^[0-9]*[.]?[0-9]+$') \
+    ? '≈ ' + string(int(double(string(s.pay.amount).replace(',', '.')) * s.rate + 0.5)) + ' sat' \
+    : ''";
+
 /// The page of a custom amount flow.
 fn page(ask: &Ask, status: &Status) -> vtree::Node {
     let status = match status {
@@ -695,10 +760,18 @@ fn page(ask: &Ask, status: &Status) -> vtree::Node {
         .child(
             input("amount")
                 .variant("number")
-                .label("Amount (sats)")
-                .placeholder("1000")
+                .label(match ask.currency {
+                    Some(currency) => format!("Amount ({currency})"),
+                    None => "Amount (sats)".to_string(),
+                })
+                .placeholder(match ask.currency {
+                    Some(Currency::Jpy) => "1500",
+                    Some(_) => "12.50",
+                    None => "1000",
+                })
                 .bind("pay.amount"),
         )
+        .children(ask.currency.map(|_| text("sats").text(cel(IN_SATS))))
         .children(ask.note.then(|| {
             input("note")
                 .label("Note (optional)")
@@ -786,6 +859,11 @@ mod tests {
         assert!(Ask::read(&params(&[("amount", "1"), ("currency", "XYZ")])).is_err());
         assert!(Ask::read(&params(&[("amount", "-1"), ("currency", "USD")])).is_err());
         assert!(Ask::read(&params(&[("note", "1")])).unwrap().note);
+
+        let typed_in = Ask::read(&params(&[("currency", "usd")])).unwrap();
+        assert_eq!(typed_in.amount, None);
+        assert_eq!(typed_in.currency, Some(Currency::Usd));
+        assert_eq!(fiat.currency, None);
         assert!(!Ask::read(&params(&[])).unwrap().reuse);
         assert!(!Ask::read(&params(&[("reuse", "true")])).unwrap().reuse);
         assert!(Ask::read(&params(&[("reuse", "1")])).unwrap().reuse);
@@ -817,6 +895,14 @@ mod tests {
         assert_eq!(open.get("identity").map(String::as_str), Some("1"));
         assert!(Ask::read(&open).unwrap().reuse);
         assert!(LinkTerms::default().params().is_empty());
+
+        let typed_in = LinkTerms {
+            currency: Some(Currency::Eur),
+            ..LinkTerms::default()
+        }
+        .params();
+        assert_eq!(typed_in.get("currency").map(String::as_str), Some("EUR"));
+        assert!(!typed_in.contains_key("amount"));
     }
 
     #[test]

@@ -77,6 +77,8 @@ impl Component for ReceiveScreen {
         let reusable = reuse().unwrap_or(payer_chooses && has_identity);
         let terms = LinkTerms {
             amount,
+            // With no amount in fiat, the payer types theirs in the currency.
+            currency: (payer_chooses && in_fiat()).then_some(currency),
             description: Some(memo.read().trim().to_string()).filter(|m| !m.is_empty()),
             identity: payer_chooses && has_identity && with_identity(),
             note: payer_chooses && with_note(),
@@ -85,6 +87,9 @@ impl Component for ReceiveScreen {
 
         let amount_status = match (amount_error, amount) {
             (Some(error), _) => error.to_string(),
+            (None, None) if in_fiat() => format!(
+                "The payer will type any amount in {currency}, and see it in sats at the rate of the moment"
+            ),
             (None, None) => "The payer will choose any amount".to_string(),
             (None, Some(Amount::Sats(sats))) => format!(
                 "{} {}",
@@ -398,6 +403,12 @@ impl Component for CassisLink {
                         Amount::Sats(sats) => format_amount(sats as i64, unit),
                         Amount::Fiat(value, currency) => format_fiat_value(value, currency),
                     })
+            }))
+            .maybe_child(self.terms.currency.map(|currency| {
+                label()
+                    .font_size(24.)
+                    .font_weight(FontWeight::BOLD)
+                    .text(format!("Any amount in {currency}"))
             }))
             .child(match link.read().clone() {
                 Some(address) => AddressView { address }.into_element(),
