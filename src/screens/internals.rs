@@ -231,6 +231,8 @@ impl Component for InternalsScreen {
                                 format!("{} unspent deposits", boarding.len()),
                                 format_amount(boarding.iter().map(|b| b.amount_sat).sum::<u64>() as i64, unit),
                             ))
+                            .child(divider())
+                            .child(copyable_row("Boarding", &snapshot.boarding_address))
                             .children(boarding.iter().map(|output| {
                                 rect()
                                     .key(&output.outpoint)
@@ -263,17 +265,7 @@ impl Component for InternalsScreen {
                     ))
                     .child(section("Onchain wallet", OnchainWallet))
                     .child(section("Unilateral exit", UnilateralExit))
-                    .child(section("Claim onchain", Claim))
-                    .child(section(
-                        "Addresses",
-                        rect()
-                            .width(Size::fill())
-                            .child(copyable_row("Ark", &snapshot.ark_address))
-                            .child(divider())
-                            .child(copyable_row("Boarding", &snapshot.boarding_address))
-                            .child(divider())
-                            .child(copyable_row("Onchain wallet", &snapshot.onchain_address)),
-                    )),
+                    .child(section("Claim onchain", Claim)),
             )
             .into_element()
     }
@@ -337,7 +329,10 @@ impl Component for OnchainWallet {
 
         rect()
             .width(Size::fill())
-            .child(kv_row("Balance", format_amount(snapshot.onchain_sat as i64, unit)))
+            .child(kv_row(
+                "Balance",
+                format_amount(snapshot.onchain_sat as i64, unit),
+            ))
             .child(divider())
             .child(copyable_row("Address", &snapshot.onchain_address))
             .child(
@@ -345,7 +340,6 @@ impl Component for OnchainWallet {
                     .width(Size::fill())
                     .spacing(8.)
                     .padding((10., 0., 6., 0.))
-                    .child(hint("A plain onchain wallet from the same recovery phrase. It pays the fees of a unilateral exit and receives the change of onchain claims."))
                     .child(
                         Button::new()
                             .cursor(CursorIcon::Pointer)

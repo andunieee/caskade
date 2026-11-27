@@ -125,6 +125,22 @@ impl fmt::Display for Network {
     }
 }
 
+/// Who the user is to payers: shown on the payment portal for the requests that include it.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Identity {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// A small picture, as a `data:` URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+impl Identity {
+    pub fn is_empty(&self) -> bool {
+        self.name.is_none() && self.picture.is_none()
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Settings {
     pub currency: Currency,
@@ -132,6 +148,7 @@ pub struct Settings {
     /// The nostr relays Cassis routes are read from.
     pub relays: Vec<String>,
     pub dark_mode: bool,
+    pub identity: Identity,
 }
 
 impl Settings {
@@ -145,6 +162,7 @@ impl Settings {
                 .map(|r| (*r).to_string())
                 .collect(),
             dark_mode: true,
+            identity: Identity::default(),
         }
     }
 }

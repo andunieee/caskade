@@ -1,7 +1,7 @@
 //! Cassis invoices the wallet keeps no record of, for the payment portal (see [`super::portal`]).
 //!
 //! What an invoice needs to be paid is in its metadata: a version byte, a random nonce, the amount,
-//! the expiry and the memo and peer of the history. The preimage is an HMAC of those bytes under the
+//! the expiry and the memo, peer and payer's note of the history. The preimage is an HMAC of those bytes under the
 //! wallet's static secret, so the payment hash commits to all of it, and no one but this wallet can
 //! work the preimage out. When a PREPARE or COMMIT brings the metadata back the wallet derives the
 //! preimage again and checks it against the payment hash, which is all it takes to know the invoice
@@ -20,7 +20,7 @@ use cassis_wallet::node::{PreimageReleaser, Released};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
-use super::store::{Direction, Payment, PaymentStatus, Store};
+use super::store::{Direction, Extras, Payment, PaymentStatus, Store};
 
 /// Tags the derivation of the static secret invoice preimages are made with.
 const INVOICE_SECRET_TAG: &[u8] = b"caskade/cassis-invoice-preimage";
@@ -44,6 +44,9 @@ struct Notes {
     memo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     peer: Option<String>,
+    /// What the payer wrote on the portal's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
 }
 
 /// The terms of an invoice, as its metadata carries them.
@@ -53,6 +56,7 @@ pub(super) struct Terms {
     pub expires_at: u64,
     pub memo: Option<String>,
     pub peer: Option<String>,
+    pub note: Option<String>,
 }
 
 fn encode(nonce: [u8; 16], terms: Terms) -> Result<Vec<u8>, String> {
@@ -64,8 +68,9 @@ fn encode(nonce: [u8; 16], terms: Terms) -> Result<Vec<u8>, String> {
     let notes = Notes {
         memo: terms.memo,
         peer: terms.peer,
+        note: terms.note,
     };
-    if notes.memo.is_some() || notes.peer.is_some() {
+    if notes.memo.is_some() || notes.peer.is_some() || notes.note.is_some() {
         bytes.extend(serde_json::to_vec(&notes).map_err(|e| e.to_string())?);
     }
     Ok(bytes)
@@ -86,6 +91,7 @@ fn decode(bytes: &[u8]) -> Option<Terms> {
         expires_at,
         memo: notes.memo,
         peer: notes.peer,
+        note: notes.note,
     })
 }
 
@@ -183,6 +189,9 @@ impl Releaser {
             failed_hop: None,
             hop_error: None,
             failed_hops: Vec::new(),
+            extras: Extras {
+                note: terms.note.clone(),
+            },
         });
     }
 }
@@ -199,6 +208,7 @@ mod tests {
             expires_at,
             memo: Some("Two coffees".into()),
             peer: Some("Café".into()),
+            note: Some("See you Friday".into()),
         }
     }
 
@@ -220,6 +230,7 @@ mod tests {
         let terms = Terms {
             memo: None,
             peer: None,
+            note: None,
             ..terms(later())
         };
         let (metadata, preimage) = issue(&SECRET, terms.clone()).unwrap();

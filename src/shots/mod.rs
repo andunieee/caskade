@@ -196,6 +196,7 @@ fn paid(seed: u8, hours: i64, sat: u64, peer: &str, description: &str) -> Histor
             route: Vec::new(),
             failed_hop: None,
             hop_error: None,
+            payer_note: None,
         }),
     }
 }

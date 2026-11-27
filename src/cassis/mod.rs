@@ -28,9 +28,10 @@ use serde_json::Value;
 use crate::ark::{Backend, HistoryEntry, TxKind, on_runtime};
 use htlc::ArkHtlcs;
 use portal::Portal;
-pub use portal::{LinkInvoice, ReceiveLink};
+pub use portal::{Amount, LinkInvoice, LinkTerms, ReceiveLink};
 use store::{
-    Direction, KnownUri, Order, Payment, PaymentStatus, RouteHop, Snapshot, Store, StoredInvoice,
+    Direction, Extras, KnownUri, Order, Payment, PaymentStatus, RouteHop, Snapshot, Store,
+    StoredInvoice,
 };
 
 /// The nostr relays routes are read from, until the user picks their own.
@@ -347,6 +348,8 @@ pub struct CassisInfo {
     pub route: Vec<RouteHop>,
     pub failed_hop: Option<u32>,
     pub hop_error: Option<String>,
+    /// The note the payer left with a received payment.
+    pub payer_note: Option<String>,
 }
 
 impl CassisInfo {
@@ -380,6 +383,7 @@ impl CassisInfo {
             route: payment.route.clone(),
             failed_hop: payment.failed_hop,
             hop_error: payment.hop_error.clone(),
+            payer_note: payment.extras.note.clone(),
         }
     }
 }
@@ -498,20 +502,15 @@ impl Cassis {
         pending
     }
 
-    /// A link to the wallet's payment portal for payers to scan, asking for `amount_sat`, or for
-    /// what the payer chooses if `None`.
-    pub async fn receive_link(
-        &self,
-        amount_sat: Option<u64>,
-        description: Option<String>,
-    ) -> Result<ReceiveLink, String> {
+    /// A link to the wallet's payment portal for payers to scan, asking for `terms`.
+    pub async fn receive_link(&self, terms: LinkTerms) -> Result<ReceiveLink, String> {
         let portal = self.0.portal.clone();
-        on_runtime(async move { portal.receive_link(amount_sat, description).await }).await
+        on_runtime(async move { portal.receive_link(terms).await }).await
     }
 
-    /// The invoices the portal issued for the link `request`, oldest first.
-    pub fn link_invoices(&self, request: &str) -> Vec<LinkInvoice> {
-        self.0.portal.link_invoices(request)
+    /// The invoices the portal issued for `link`, oldest first.
+    pub fn link_invoices(&self, link: &ReceiveLink) -> Vec<LinkInvoice> {
+        self.0.portal.link_invoices(&link.params)
     }
 
     /// Whether the node has claimed the payment for `payment_hash`. The claim is in the store a
@@ -553,6 +552,7 @@ impl Cassis {
         memo: Option<String>,
         expires_in: Option<u64>,
         peer: Option<String>,
+        note: Option<String>,
     ) -> Result<Invoice, String> {
         let inner = &self.0;
         let expires_at = unix_now() + expires_in.unwrap_or(15 * 60).clamp(60, 24 * 3600);
@@ -563,6 +563,7 @@ impl Cassis {
                 expires_at,
                 memo: memo.clone(),
                 peer,
+                note,
             },
         )?;
         inner
@@ -704,6 +705,7 @@ impl Cassis {
                 failed_hop: None,
                 hop_error: None,
                 failed_hops,
+                extras: Extras::default(),
             });
 
             // The route picked on the payment screen, or else the cheapest one around the hops
@@ -812,6 +814,7 @@ impl Cassis {
                 failed_hop: None,
                 hop_error: None,
                 failed_hops: Vec::new(),
+                extras: Extras::default(),
             });
             let invoice = serde_json::to_value(&invoice).map_err(|e| e.to_string())?;
             Ok((invoice, payment_hash))
@@ -1001,6 +1004,7 @@ mod tests {
             failed_hop: None,
             hop_error: None,
             failed_hops: Vec::new(),
+            extras: Extras::default(),
         }
     }
 

@@ -4,22 +4,26 @@
 //! A link says all there is to know of what it asks for, in its parameters, so a printed one keeps
 //! working:
 //!
-//! - `amount` (sats): the *simple* flow, where the payer gets the invoice as soon as it connects,
-//!   with no page at all. Without it the flow is *custom amount*: the page only asks the payer how
-//!   much, then sends the invoice for that;
+//! - `amount`: the *simple* flow, where the payer gets the invoice as soon as it connects, with no
+//!   page at all. Without it the flow is *custom amount*: the page only asks the payer how much,
+//!   then sends the invoice for that;
+//! - `currency` (optional): the fiat currency `amount` is in, turned into sats at the price of the
+//!   moment the invoice is made. Without it `amount` is in sats;
 //! - `description` (optional): the invoice's description;
-//! - `request` (optional): names the receive screen that made the link, so it can tell when one of
-//!   the invoices issued for it is paid.
+//! - `identity=1` (optional): the portal shows the payer the name and picture of the settings;
+//! - `note=1` (optional): the page lets the payer leave a note, which comes back with the payment
+//!   (see [`super::store::Extras`]) and is not the invoice's description.
 //!
 //! A payer can change the parameters of a link, but all that gets them is an invoice for what they
-//! asked for: what was received is what the invoices say, never what the link said.
+//! asked for: what was received is what the invoices say, never what the link said. The receive
+//! screen tells which invoices are for its link by the parameters they were asked with.
 //!
 //! The portal remembers the flows (the `session` of each `hello`) while the app runs, so a payer
 //! who reconnects gets the same invoice and page back. One who asks to resume (`force_resume`) a
 //! flow it does not know, as after a restart, is told `session_not_found`.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Mutex, MutexGuard, Weak},
     time::Duration,
 };
@@ -28,7 +32,7 @@ use cassis_core::{Invoice, sats_for_msat, unix_now};
 use hypereffect::{
     Action, Close, Handler, Map, Metadata, RendererMessage, ServerMessage, Value, json,
     message::{encode_line, parse_line},
-    vtree::{self, button, column, input, notice, text},
+    vtree::{self, button, column, image, input, notice, row, text},
 };
 use iroh::{
     Endpoint, SecretKey,
@@ -37,10 +41,14 @@ use iroh::{
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::{Cassis, Inner};
+use crate::{
+    state::{Currency, Identity},
+    storage,
+};
 
 const ALPN: &[u8] = b"cassis-order";
-/// What the portal calls itself, to the payer.
-const NAME: &str = "Caskade";
+/// The longest note a payer may leave, in characters.
+const MAX_NOTE_CHARS: usize = 280;
 /// The close reason for a `force_resume` of a flow the portal does not know.
 const SESSION_NOT_FOUND: &str = "session_not_found";
 /// How many flows are remembered: the oldest is forgotten first.
@@ -53,12 +61,81 @@ pub struct LinkInvoice {
     pub amount_sat: u64,
 }
 
+/// How much a link asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Amount {
+    Sats(u64),
+    /// An amount of fiat, turned into sats when the invoice is made.
+    Fiat(f64, Currency),
+}
+
+impl Amount {
+    /// The `amount` and `currency` parameters of a link.
+    fn params(self) -> (String, Option<String>) {
+        match self {
+            Amount::Sats(sats) => (sats.to_string(), None),
+            Amount::Fiat(value, Currency::Jpy) => (format!("{value:.0}"), Some("JPY".into())),
+            Amount::Fiat(value, currency) => (format!("{value:.2}"), Some(currency.to_string())),
+        }
+    }
+
+    /// The sats it stands for at the price of the moment.
+    async fn sats(self) -> Result<u64, String> {
+        match self {
+            Amount::Sats(sats) => Ok(sats),
+            Amount::Fiat(value, currency) => {
+                let price = crate::price::current(currency).await?;
+                Some((value / price * 100_000_000.).round())
+                    .filter(|sats| *sats >= 1. && sats.is_finite())
+                    .map(|sats| sats as u64)
+                    .ok_or_else(|| "this amount is less than a sat".to_string())
+            }
+        }
+    }
+}
+
+/// What a link of the receive screen asks for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkTerms {
+    /// Without one, the payer chooses.
+    pub amount: Option<Amount>,
+    pub description: Option<String>,
+    /// Show the payer the name and picture of the settings.
+    pub identity: bool,
+    /// Let the payer leave a note.
+    pub note: bool,
+}
+
+impl LinkTerms {
+    /// The link's fragment parameters, as the `hello` brings them back.
+    fn params(&self) -> BTreeMap<String, String> {
+        let mut params = BTreeMap::new();
+        if let Some(amount) = self.amount {
+            let (amount, currency) = amount.params();
+            params.insert("amount".into(), amount);
+            if let Some(currency) = currency {
+                params.insert("currency".into(), currency);
+            }
+        }
+        if let Some(description) = &self.description {
+            params.insert("description".into(), description.clone());
+        }
+        if self.identity {
+            params.insert("identity".into(), "1".into());
+        }
+        if self.note {
+            params.insert("note".into(), "1".into());
+        }
+        params
+    }
+}
+
 /// A link to the portal, for the payer to scan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReceiveLink {
     pub uri: String,
-    /// What the link's invoices are filed under, see [`Cassis::link_invoices`].
-    pub request: String,
+    /// Its parameters, which its invoices are filed under, see [`Cassis::link_invoices`].
+    pub params: BTreeMap<String, String>,
 }
 
 /// What the page of a custom amount flow says under the amount.
@@ -86,7 +163,7 @@ pub(super) struct Portal {
     secret: [u8; 32],
     endpoint: tokio::sync::OnceCell<Endpoint>,
     wallet: Mutex<Weak<Inner>>,
-    link_invoices: Mutex<HashMap<String, Vec<LinkInvoice>>>,
+    link_invoices: Mutex<HashMap<BTreeMap<String, String>, Vec<LinkInvoice>>>,
     sessions: Mutex<HashMap<String, Session>>,
 }
 
@@ -165,55 +242,54 @@ impl Portal {
         }
     }
 
-    /// A link to the portal asking for `amount_sat`, or for what the payer chooses if `None`.
+    /// A link to the portal asking for `terms`.
     pub(super) async fn receive_link(
         self: &std::sync::Arc<Self>,
-        amount_sat: Option<u64>,
-        description: Option<String>,
+        terms: LinkTerms,
     ) -> Result<ReceiveLink, String> {
         self.wallet()?;
         let endpoint = self.endpoint().await?;
-        let mut bytes = [0; 8];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bytes);
-        let request = lowercase_hex::encode(bytes);
-
         let mut uri = format!("cop://{}", endpoint.id());
         if let Some(relay) = endpoint.addr().relay_urls().next() {
             uri.push_str(&format!("?_relay={}", encode(&relay.to_string())));
         }
-        uri.push_str(&format!("#name={}", encode(NAME)));
-        if let Some(sats) = amount_sat {
-            uri.push_str(&format!("&amount={sats}"));
+        let params = terms.params();
+        let fragment: Vec<_> = params
+            .iter()
+            .map(|(key, value)| format!("{key}={}", encode(value)))
+            .collect();
+        if !fragment.is_empty() {
+            uri.push('#');
+            uri.push_str(&fragment.join("&"));
         }
-        if let Some(description) = &description {
-            uri.push_str(&format!("&description={}", encode(description)));
-        }
-        uri.push_str(&format!("&request={request}"));
-        Ok(ReceiveLink { uri, request })
+        Ok(ReceiveLink { uri, params })
     }
 
-    pub(super) fn link_invoices(&self, request: &str) -> Vec<LinkInvoice> {
+    pub(super) fn link_invoices(&self, params: &BTreeMap<String, String>) -> Vec<LinkInvoice> {
         lock(&self.link_invoices)
-            .get(request)
+            .get(params)
             .cloned()
             .unwrap_or_default()
     }
 
-    /// Issue the invoice for a link, and file it under the link's request.
-    async fn link_invoice(&self, ask: &Ask, amount_sat: u64) -> Result<Invoice, String> {
+    /// Issue the invoice for a link, and file it under the link's parameters.
+    async fn link_invoice(
+        &self,
+        ask: &Ask,
+        amount_sat: u64,
+        note: Option<String>,
+    ) -> Result<Invoice, String> {
         let invoice = self
             .wallet()?
-            .issue_invoice(amount_sat, ask.description.clone(), None, None)
+            .issue_invoice(amount_sat, ask.description.clone(), None, None, note)
             .await?;
-        if let Some(request) = &ask.request {
-            lock(&self.link_invoices)
-                .entry(request.clone())
-                .or_default()
-                .push(LinkInvoice {
-                    payment_hash: invoice.body.payment_hash.to_string(),
-                    amount_sat: sats_for_msat(invoice.body.amount_msat),
-                });
-        }
+        lock(&self.link_invoices)
+            .entry(ask.params.clone())
+            .or_default()
+            .push(LinkInvoice {
+                payment_hash: invoice.body.payment_hash.to_string(),
+                amount_sat: sats_for_msat(invoice.body.amount_msat),
+            });
         Ok(invoice)
     }
 
@@ -244,27 +320,49 @@ impl Portal {
 
 /// What a link asks for, from the parameters of the `hello`.
 struct Ask {
-    amount_sat: Option<u64>,
+    amount: Option<Amount>,
     description: Option<String>,
-    request: Option<String>,
+    /// Who the payer is paying, when the link shows it.
+    identity: Option<Identity>,
+    note: bool,
+    /// The parameters it was read from.
+    params: BTreeMap<String, String>,
 }
 
 impl Ask {
-    fn read(params: &HashMap<String, String>) -> Result<Self, String> {
-        let amount_sat = match params.get("amount") {
-            Some(amount) => Some(
+    fn read(params: &BTreeMap<String, String>) -> Result<Self, String> {
+        const INVALID: &str = "this link asks for no valid amount";
+        let amount = match (params.get("amount"), params.get("currency")) {
+            (Some(amount), None) => Some(Amount::Sats(
                 amount
                     .parse()
                     .ok()
                     .filter(|sats| *sats > 0)
-                    .ok_or("this link asks for no valid amount")?,
-            ),
-            None => None,
+                    .ok_or(INVALID)?,
+            )),
+            (Some(amount), Some(currency)) => {
+                let currency = Currency::ALL
+                    .into_iter()
+                    .find(|c| c.to_string().eq_ignore_ascii_case(currency))
+                    .ok_or("this link asks for a currency the wallet does not know")?;
+                let value = amount
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && *v > 0.)
+                    .ok_or(INVALID)?;
+                Some(Amount::Fiat(value, currency))
+            }
+            (None, _) => None,
         };
+        let flag = |key: &str| params.get(key).is_some_and(|v| v == "1");
         Ok(Self {
-            amount_sat,
+            amount,
             description: params.get("description").filter(|d| !d.is_empty()).cloned(),
-            request: params.get("request").filter(|r| !r.is_empty()).cloned(),
+            identity: flag("identity")
+                .then(storage::load_identity)
+                .filter(|i| !i.is_empty()),
+            note: flag("note"),
+            params: params.clone(),
         })
     }
 }
@@ -273,7 +371,7 @@ impl Ask {
 /// resume it and nothing else.
 #[derive(Debug, PartialEq)]
 struct Hello {
-    params: HashMap<String, String>,
+    params: BTreeMap<String, String>,
     session: String,
     force_resume: bool,
 }
@@ -311,6 +409,12 @@ fn encode(text: &str) -> String {
             _ => format!("%{byte:02X}"),
         })
         .collect()
+}
+
+/// The note the payer typed, if any.
+fn note_of(value: Option<&Value>) -> Option<String> {
+    let note = value?.as_str()?.trim();
+    (!note.is_empty()).then(|| note.chars().take(MAX_NOTE_CHARS).collect())
 }
 
 /// An amount as the payer typed it: a number input may send a number or a string.
@@ -401,34 +505,40 @@ impl Flow {
         self.portal.keep(&hello.session, |_| {});
 
         let ask = Ask::read(&hello.params);
-        let mut metadata = Metadata::new().name(NAME);
-        if let Some(description) = ask.as_ref().ok().and_then(|a| a.description.as_deref()) {
-            metadata = metadata.description(description);
+        let mut metadata = Metadata::new();
+        if let Ok(ask) = &ask {
+            if let Some(identity) = &ask.identity {
+                if let Some(name) = &identity.name {
+                    metadata = metadata.name(name);
+                }
+                if let Some(picture) = &identity.picture {
+                    metadata = metadata.icon(picture);
+                }
+            }
+            if let Some(description) = &ask.description {
+                metadata = metadata.description(description);
+            }
         }
         self.send(ServerMessage::from(metadata).to_line()).await?;
 
         let ask = match ask {
             Ok(ask) => ask,
-            Err(error) => {
-                let page = column("page").child(notice("status").variant("failure").text(error));
-                self.send(
-                    vtree::render(&page)
-                        .iter()
-                        .map(ServerMessage::to_line)
-                        .collect(),
-                )
-                .await?;
-                return drain(&mut lines).await;
-            }
+            Err(error) => return self.fail(error, &mut lines).await,
         };
         let earlier_invoice = earlier.as_ref().and_then(|s| payable(&s.invoice).cloned());
-        match ask.amount_sat {
+        match ask.amount {
             // Simple: the invoice straight away, and no page. A payer back in the same flow gets
             // the same invoice, while it can be paid.
-            Some(sats) => {
+            Some(amount) => {
                 let invoice = match earlier_invoice {
                     Some(invoice) => invoice,
-                    None => self.portal.link_invoice(&ask, sats).await?,
+                    None => {
+                        let sats = match amount.sats().await {
+                            Ok(sats) => sats,
+                            Err(error) => return self.fail(error, &mut lines).await,
+                        };
+                        self.portal.link_invoice(&ask, sats, None).await?
+                    }
                 };
                 self.send_invoice(&invoice, ask.description.as_deref())
                     .await?;
@@ -437,8 +547,10 @@ impl Flow {
             // Custom amount: ask how much, then send the invoice for it.
             None => {
                 let (paid_tx, mut paid_rx) = tokio::sync::mpsc::unbounded_channel();
-                self.send(ServerMessage::signal(json!({"pay": {"amount": ""}})).to_line())
-                    .await?;
+                self.send(
+                    ServerMessage::signal(json!({"pay": {"amount": "", "note": ""}})).to_line(),
+                )
+                .await?;
                 let status = earlier.map_or(Status::None, |s| s.status);
                 self.redraw(&ask, status.clone()).await?;
                 if let (Status::Sent(sats), Some(invoice)) = (status, earlier_invoice) {
@@ -465,6 +577,23 @@ impl Flow {
         }
     }
 
+    /// Show the payer why the link cannot be paid, and wait for it to leave.
+    async fn fail(
+        &mut self,
+        error: impl Into<String>,
+        lines: &mut tokio::io::Lines<BufReader<RecvStream>>,
+    ) -> Result<(), String> {
+        let page = column("page").child(notice("status").variant("failure").text(error.into()));
+        self.send(
+            vtree::render(&page)
+                .iter()
+                .map(ServerMessage::to_line)
+                .collect(),
+        )
+        .await?;
+        drain(lines).await
+    }
+
     async fn action(
         &mut self,
         ask: &Ask,
@@ -480,7 +609,11 @@ impl Flow {
                 .redraw(ask, Status::Error("Type how many sats to pay.".into()))
                 .await;
         };
-        let invoice = match self.portal.link_invoice(ask, sats).await {
+        let note = ask
+            .note
+            .then(|| note_of(action.signal("pay.note")))
+            .flatten();
+        let invoice = match self.portal.link_invoice(ask, sats, note).await {
             Ok(invoice) => invoice,
             Err(error) => return self.redraw(ask, Status::Error(error)).await,
         };
@@ -560,8 +693,24 @@ fn page(ask: &Ask, status: &Status) -> vtree::Node {
                 .text(format!("Paid {sats} sats, thank you!")),
         ),
     };
+    let name = ask.identity.as_ref().and_then(|i| i.name.as_deref());
+    let picture = ask.identity.as_ref().and_then(|i| i.picture.as_deref());
+    let title = text("title").variant("h1").text(match name {
+        Some(name) => format!("Pay {name}"),
+        None => "Pay".to_string(),
+    });
     column("page")
-        .child(text("title").variant("h1").text(format!("Pay {NAME}")))
+        .child(match picture {
+            Some(picture) => row("payee")
+                .child(
+                    image("picture")
+                        .variant("avatar")
+                        .set("src", picture)
+                        .set("alt", name.unwrap_or_default()),
+                )
+                .child(title),
+            None => title,
+        })
         .children(
             ask.description
                 .as_deref()
@@ -574,6 +723,12 @@ fn page(ask: &Ask, status: &Status) -> vtree::Node {
                 .placeholder("1000")
                 .bind("pay.amount"),
         )
+        .children(ask.note.then(|| {
+            input("note")
+                .label("Note (optional)")
+                .placeholder("A message for the payee")
+                .bind("pay.note")
+        }))
         .children(status)
         .child(
             button("continue")
@@ -641,13 +796,58 @@ mod tests {
             pairs
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect::<HashMap<_, _>>()
+                .collect::<BTreeMap<_, _>>()
         };
         let ask = Ask::read(&params(&[("amount", "21"), ("description", "")])).unwrap();
-        assert_eq!(ask.amount_sat, Some(21));
+        assert_eq!(ask.amount, Some(Amount::Sats(21)));
         assert_eq!(ask.description, None);
+        assert!(!ask.note);
         assert!(Ask::read(&params(&[("amount", "0")])).is_err());
-        assert_eq!(Ask::read(&params(&[])).unwrap().amount_sat, None);
+        assert_eq!(Ask::read(&params(&[])).unwrap().amount, None);
+
+        let fiat = Ask::read(&params(&[("amount", "12.50"), ("currency", "eur")])).unwrap();
+        assert_eq!(fiat.amount, Some(Amount::Fiat(12.5, Currency::Eur)));
+        assert!(Ask::read(&params(&[("amount", "1"), ("currency", "XYZ")])).is_err());
+        assert!(Ask::read(&params(&[("amount", "-1"), ("currency", "USD")])).is_err());
+        assert!(Ask::read(&params(&[("note", "1")])).unwrap().note);
+    }
+
+    #[test]
+    fn links_carry_their_terms() {
+        let terms = LinkTerms {
+            amount: Some(Amount::Fiat(12.5, Currency::Usd)),
+            description: Some("Two coffees".into()),
+            ..LinkTerms::default()
+        };
+        let params = terms.params();
+        assert_eq!(params.get("amount").map(String::as_str), Some("12.50"));
+        assert_eq!(params.get("currency").map(String::as_str), Some("USD"));
+        assert!(!params.contains_key("name") && !params.contains_key("request"));
+        let ask = Ask::read(&params).unwrap();
+        assert_eq!(ask.amount, terms.amount);
+        assert_eq!(ask.description, terms.description);
+
+        let open = LinkTerms {
+            note: true,
+            identity: true,
+            ..LinkTerms::default()
+        }
+        .params();
+        assert_eq!(open.get("note").map(String::as_str), Some("1"));
+        assert_eq!(open.get("identity").map(String::as_str), Some("1"));
+        assert!(LinkTerms::default().params().is_empty());
+    }
+
+    #[test]
+    fn reads_notes() {
+        assert_eq!(note_of(Some(&json!("  hi  "))), Some("hi".into()));
+        assert_eq!(note_of(Some(&json!(" "))), None);
+        assert_eq!(note_of(Some(&json!(3))), None);
+        let long = "é".repeat(MAX_NOTE_CHARS + 10);
+        assert_eq!(
+            note_of(Some(&json!(long))).unwrap().chars().count(),
+            MAX_NOTE_CHARS
+        );
     }
 
     #[test]

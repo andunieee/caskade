@@ -137,6 +137,23 @@ pub struct Payment {
     /// The hops attempts to pay it failed at, which the next attempt routes around.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_hops: Vec<RouteHop>,
+    /// What came with it besides the invoice.
+    #[serde(default, skip_serializing_if = "Extras::is_empty")]
+    pub extras: Extras,
+}
+
+/// What a payment brought besides its invoice.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Extras {
+    /// The note the payer left on the payment portal's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Extras {
+    pub fn is_empty(&self) -> bool {
+        self.note.is_none()
+    }
 }
 
 impl Payment {

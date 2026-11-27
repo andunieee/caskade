@@ -2,7 +2,9 @@ use freya::{icons::lucide, prelude::*};
 
 use crate::{
     app::wallet_theme,
-    format::format_amount,
+    ark::on_runtime,
+    icons::server_icon,
+    picture,
     screens::{VerifyPhrase, seed_grid},
     state::{Currency, Unit},
     storage,
@@ -10,8 +12,8 @@ use crate::{
     wallet::use_wallet,
 };
 
-/// The word to type to confirm wiping the wallet.
-const WIPE_WORD: &str = "wipe";
+/// Where the source code lives, as the About section shows it.
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 #[derive(Clone, Copy, PartialEq)]
 enum Dialog {
@@ -19,7 +21,6 @@ enum Dialog {
     SeedWarning,
     Seed,
     Verify,
-    Wipe,
 }
 
 #[derive(PartialEq)]
@@ -46,6 +47,7 @@ impl Component for SettingsScreen {
                             .width(Size::fill())
                             .padding((4., 16., 24., 16.))
                             .spacing(20.)
+                            .child(section("Identity", IdentitySettings))
                             .child(section(
                                 "Display",
                                 rect()
@@ -117,13 +119,6 @@ impl Component for SettingsScreen {
                                         if backed_up { "Check backup again" } else { "Check backup" },
                                         palette().text_primary,
                                         move || dialog.set(Some(Dialog::Verify)),
-                                    ))
-                                    .child(divider())
-                                    .child(action_row(
-                                        lucide::trash_2(),
-                                        "Wipe wallet",
-                                        NEGATIVE,
-                                        move || dialog.set(Some(Dialog::Wipe)),
                                     )),
                             ))
                             .child(section(
@@ -132,7 +127,7 @@ impl Component for SettingsScreen {
                                     .width(Size::fill())
                                     .child(kv_row("Version", env!("CARGO_PKG_VERSION")))
                                     .child(divider())
-                                    .child(kv_row("UI toolkit", "Freya")),
+                                    .child(link_row("Source code", REPOSITORY)),
                             )),
                     ),
             )
@@ -187,10 +182,137 @@ impl Component for SettingsScreen {
                         Dialog::Verify => el.child(PopupContent::new().child(VerifyStored {
                             on_close: EventHandler::new(move |_| dialog.set(None)),
                         })),
-                        Dialog::Wipe => el.child(WipeDialog {
-                            on_close: EventHandler::new(move |_| dialog.set(None)),
-                        }),
                     }),
+            )
+    }
+}
+
+/// The name and picture the payment portal shows payers, for the requests that include them.
+#[derive(PartialEq)]
+struct IdentitySettings;
+
+impl Component for IdentitySettings {
+    fn render(&self) -> impl IntoElement {
+        let mut settings = use_settings();
+        let identity = settings.read().identity.clone();
+        let name = use_state(|| identity.name.clone().unwrap_or_default());
+        let mut error = use_state(|| None::<String>);
+        let mut busy = use_state(|| false);
+        let colors = palette();
+
+        use_side_effect(move || {
+            let typed = name.read().trim().to_string();
+            let typed = (!typed.is_empty()).then_some(typed);
+            if settings.peek().identity.name != typed {
+                settings.write().identity.name = typed;
+            }
+        });
+
+        let choose = move |_| {
+            if busy() {
+                return;
+            }
+            busy.set(true);
+            spawn(async move {
+                let compressed = match picture::pick().await {
+                    Some(bytes) => Some(
+                        on_runtime(async move {
+                            tokio::task::spawn_blocking(move || picture::compress(&bytes))
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()))
+                        })
+                        .await,
+                    ),
+                    None => None,
+                };
+                busy.set(false);
+                match compressed {
+                    Some(Ok(url)) => {
+                        error.set(None);
+                        settings.write().identity.picture = Some(url);
+                    }
+                    Some(Err(e)) => error.set(Some(e)),
+                    None => {}
+                }
+            });
+        };
+
+        rect()
+            .width(Size::fill())
+            .child(
+                rect()
+                    .horizontal()
+                    .width(Size::fill())
+                    .content(Content::flex())
+                    .cross_align(Alignment::center())
+                    .spacing(12.)
+                    .padding((12., 0.))
+                    .child(match &identity.picture {
+                        Some(picture) => server_icon(Some(picture), 56.),
+                        None => icon_badge(
+                            lucide::user_round(),
+                            56.,
+                            colors.text_secondary,
+                            colors.border,
+                        )
+                        .into_element(),
+                    })
+                    .child(
+                        rect()
+                            .width(Size::flex(1.))
+                            .spacing(2.)
+                            .child(label().text("Picture"))
+                            .child(
+                                label()
+                                    .font_size(12.)
+                                    .color(colors.text_secondary)
+                                    .text("Made small enough to send with your requests"),
+                            ),
+                    )
+                    .child(if busy() {
+                        CircularLoader::new().size(22.).into_element()
+                    } else {
+                        rect()
+                            .horizontal()
+                            .spacing(8.)
+                            .maybe_child(identity.picture.is_some().then(|| {
+                                Button::new()
+                                    .cursor(CursorIcon::Pointer)
+                                    .on_press(move |_| settings.write().identity.picture = None)
+                                    .child("Remove")
+                            }))
+                            .child(
+                                Button::new()
+                                    .cursor(CursorIcon::Pointer)
+                                    .filled()
+                                    .on_press(choose)
+                                    .child(if identity.picture.is_some() {
+                                        "Change"
+                                    } else {
+                                        "Upload"
+                                    }),
+                            )
+                            .into_element()
+                    }),
+            )
+            .maybe_child(error.read().clone().map(|e| {
+                rect()
+                    .width(Size::fill())
+                    .padding((0., 0., 8., 0.))
+                    .child(banner(e, NEGATIVE))
+            }))
+            .child(divider())
+            .child(
+                rect()
+                    .width(Size::fill())
+                    .spacing(8.)
+                    .padding((12., 0.))
+                    .child(label().text("Name"))
+                    .child(
+                        Input::new(name)
+                            .width(Size::fill())
+                            .placeholder("How payers see you"),
+                    ),
             )
     }
 }
@@ -325,88 +447,6 @@ impl Component for VerifyStored {
     }
 }
 
-/// Wiping needs the confirmation word typed, and spells out what is at stake.
-#[derive(PartialEq)]
-struct WipeDialog {
-    on_close: EventHandler<()>,
-}
-
-impl Component for WipeDialog {
-    fn render(&self) -> impl IntoElement {
-        let wallet = use_wallet();
-        let settings = use_settings();
-        let unit = settings.read().unit;
-        let confirmation = use_state(String::new);
-        let mut error = use_state(|| None::<String>);
-        let (total, backed_up) = {
-            let model = wallet.model.read();
-            (
-                model.snapshot.as_ref().map_or(0, |s| s.total_sat()),
-                model.backed_up,
-            )
-        };
-        let confirmed = confirmation.read().trim().eq_ignore_ascii_case(WIPE_WORD);
-        let on_close = self.on_close.clone();
-        let cancel = self.on_close.clone();
-
-        let mut warning = String::from(
-            "This deletes the recovery phrase from this device. Funds can only be recovered with the written down phrase.",
-        );
-        if total > 0 {
-            warning.push_str(&format!(
-                " This wallet holds {}.",
-                format_amount(total as i64, unit)
-            ));
-        }
-        if !backed_up {
-            warning.push_str(
-                " You have not confirmed a backup of the phrase, so these funds would be lost.",
-            );
-        }
-
-        rect()
-            .width(Size::fill())
-            .child(PopupTitle::new("Wipe wallet?".to_string()))
-            .child(
-                PopupContent::new().child(
-                    rect()
-                        .width(Size::fill())
-                        .spacing(10.)
-                        .child(banner(warning, NEGATIVE))
-                        .child(label().text(format!("Type \"{WIPE_WORD}\" to confirm")))
-                        .child(
-                            Input::new(confirmation)
-                                .width(Size::fill())
-                                .placeholder(WIPE_WORD),
-                        )
-                        .maybe_child(error.read().clone().map(|e| banner(e, NEGATIVE))),
-                ),
-            )
-            .child(
-                PopupButtons::new()
-                    .child(
-                        Button::new()
-                            .cursor(CursorIcon::Pointer)
-                            .expanded()
-                            .on_press(move |_| cancel.call(()))
-                            .child("Cancel"),
-                    )
-                    .child(
-                        Button::new()
-                            .cursor(CursorIcon::Pointer)
-                            .expanded()
-                            .filled()
-                            .enabled(confirmed)
-                            .on_press(move |_| match wallet.wipe() {
-                                Ok(()) => on_close.call(()),
-                                Err(e) => error.set(Some(e)),
-                            })
-                            .child("Wipe"),
-                    ),
-            )
-    }
-}
-
 fn stored_seed() -> Rect {
     match storage::load_mnemonic() {
         Ok(Some(mnemonic)) => seed_grid(&mnemonic),
@@ -477,4 +517,29 @@ fn action_row(
         .on_press(move |_| on_press())
         .child(icon(bytes, 20., color))
         .child(label().color(color).text(title))
+}
+
+/// A row that opens `url` in the browser.
+fn link_row(title: &'static str, url: &'static str) -> Rect {
+    let colors = palette();
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::flex())
+        .padding((10., 0.))
+        .spacing(12.)
+        .cross_align(Alignment::center())
+        .cursor(CursorIcon::Pointer)
+        .on_press(move |_| Platform::get().open_url(url.to_string()))
+        .child(label().color(colors.text_secondary).text(title))
+        .child(
+            label()
+                .width(Size::flex(1.))
+                .text_align(TextAlign::End)
+                .max_lines(1)
+                .text_overflow(TextOverflow::Ellipsis)
+                .color(ACCENT)
+                .text(url.trim_start_matches("https://")),
+        )
+        .child(icon(lucide::external_link(), 16., ACCENT))
 }

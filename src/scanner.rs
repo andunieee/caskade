@@ -17,17 +17,15 @@ use std::{
 use freya::{
     elements::image::ImageHandle,
     engine::prelude::AlphaType,
-    prelude::{Bytes, GlobalContexts, State, WritableUtils, use_state},
+    prelude::{Bytes, State, WritableUtils, use_state},
 };
 use jni::{
-    EnvUnowned, JavaVM, jni_sig, jni_str,
+    EnvUnowned, jni_str,
     objects::{JByteBuffer, JObject, JString},
-    strings::JNIStr,
 };
-use winit::platform::android::activity::AndroidApp;
 
 use crate::{
-    android::post_to_ui,
+    android::{call_activity, post_to_ui},
     qr::{Frame, Luma, decode, upright},
 };
 
@@ -79,18 +77,6 @@ pub fn stop_for(preview: Preview) {
     if PREVIEW.with(Cell::get) == Some(preview) {
         stop();
     }
-}
-
-fn call_activity(method: &'static JNIStr) {
-    let Some(app) = GlobalContexts::get().try_get_context::<AndroidApp>() else {
-        return;
-    };
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) };
-    let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr() as *mut _) };
-        env.call_method(&activity, method, jni_sig!("()V"), &[])?;
-        Ok(())
-    });
 }
 
 fn deliver(contents: String) {

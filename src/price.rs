@@ -18,6 +18,31 @@ impl Prices {
     }
 }
 
+/// How long a price fetched for [`current`] is used for.
+const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The last prices [`current`] fetched, and when.
+static LATEST: std::sync::Mutex<Option<(std::time::Instant, Prices)>> = std::sync::Mutex::new(None);
+
+/// The price of a bitcoin in `currency` now, fetched again when the last one is over a minute old.
+pub async fn current(currency: Currency) -> Result<f64, String> {
+    let latest = |at_most: Option<std::time::Duration>| {
+        let latest = LATEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, prices) = latest.as_ref()?;
+        at_most
+            .is_none_or(|age| at.elapsed() <= age)
+            .then(|| prices.get(currency))
+            .flatten()
+    };
+    if let Some(price) = latest(Some(FRESH_FOR)) {
+        return Ok(price);
+    }
+    let prices = fetch().await?;
+    let price = prices.get(currency);
+    *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), prices));
+    price.ok_or_else(|| format!("no price for {currency} right now"))
+}
+
 fn code(currency: Currency) -> String {
     currency.to_string().to_lowercase()
 }

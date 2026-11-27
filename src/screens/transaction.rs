@@ -355,6 +355,17 @@ fn cassis_details(c: &CassisInfo, unit: Unit) -> Rect {
     if let Some(description) = &c.description {
         rows.push(kv_row("For", description.clone()));
     }
+    if let Some(note) = &c.payer_note {
+        // A note can be long: it wraps under its title.
+        rows.push(
+            rect()
+                .width(Size::fill())
+                .spacing(4.)
+                .padding((10., 0.))
+                .child(label().color(palette().text_secondary).text("Payer's note"))
+                .child(SelectableText::new().width(Size::fill()).span(note.clone())),
+        );
+    }
     rows.push(kv_row("Amount", format_amount(c.amount_sat as i64, unit)));
     if c.fee_sat > 0 {
         rows.push(kv_row("Routing fee", format_amount(c.fee_sat as i64, unit)));

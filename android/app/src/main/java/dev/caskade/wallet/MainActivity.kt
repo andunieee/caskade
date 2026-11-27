@@ -2,6 +2,7 @@ package dev.caskade.wallet
 
 import android.Manifest
 import android.app.NativeActivity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -28,6 +29,9 @@ import java.util.concurrent.Executors
 
 private const val APP_BACKGROUND = 0xFF0D0D10.toInt()
 private const val CAMERA_REQUEST = 1
+private const val PICK_IMAGE_REQUEST = 2
+/** The most bytes of a picked image sent to Rust, which refuses larger ones anyway. */
+private const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
 
 /** The activity's lifecycle, for CameraX: a NativeActivity has none of its own. */
 private class CameraLifecycle : LifecycleOwner {
@@ -210,4 +214,49 @@ class MainActivity : NativeActivity() {
     )
 
     private external fun nativeOnCameraError(message: String)
+
+    /** Opens the system's picker for an image. Called from Rust. */
+    @Suppress("DEPRECATION")
+    fun pickImage() = runOnUiThread {
+        val intent = Intent(Intent.ACTION_GET_CONTENT)
+            .setType("image/*")
+            .addCategory(Intent.CATEGORY_OPENABLE)
+        try {
+            startActivityForResult(intent, PICK_IMAGE_REQUEST)
+        } catch (e: Exception) {
+            nativeOnImagePicked(ByteArray(0))
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_IMAGE_REQUEST) return
+        val uri = data?.data.takeIf { resultCode == RESULT_OK }
+        if (uri == null) {
+            nativeOnImagePicked(ByteArray(0))
+            return
+        }
+        // Off the UI thread: the file can be large, or come from the network.
+        cameraThread.execute {
+            val bytes = try {
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(64 * 1024)
+                    while (out.size() <= MAX_IMAGE_BYTES) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                    if (out.size() > MAX_IMAGE_BYTES) null else out.toByteArray()
+                }
+            } catch (e: Exception) {
+                null
+            }
+            nativeOnImagePicked(bytes ?: ByteArray(0))
+        }
+    }
+
+    private external fun nativeOnImagePicked(bytes: ByteArray)
 }

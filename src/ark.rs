@@ -401,10 +401,6 @@ impl Snapshot {
                 .sum::<u64>()
     }
 
-    pub fn total_sat(&self) -> u64 {
-        self.offchain_sat() + self.boarding_sat + self.claimable_sat + self.onchain_sat
-    }
-
     pub fn soonest_expiry(&self) -> Option<i64> {
         self.vtxos
             .iter()
@@ -1419,24 +1415,6 @@ pub fn parse_destination(raw: &str, network: bitcoin::Network) -> Result<Destina
     }
 }
 
-fn btc_amount_text(amount_sat: u64) -> String {
-    let btc = format!(
-        "{}.{:08}",
-        amount_sat / 100_000_000,
-        amount_sat % 100_000_000
-    );
-    btc.trim_end_matches('0').trim_end_matches('.').to_string()
-}
-
-/// Builds a plain onchain BIP21 URI requesting `amount_sat`.
-pub fn onchain_uri(address: &str, amount_sat: u64) -> String {
-    format!(
-        "bitcoin:{}?amount={}",
-        address.to_uppercase(),
-        btc_amount_text(amount_sat)
-    )
-}
-
 enum TxState {
     Confirmed,
     Mempool,
@@ -1678,12 +1656,6 @@ mod tests {
         assert_eq!(parse_btc_amount(".5"), Some(50_000_000));
         assert_eq!(parse_btc_amount("0.123456789"), None);
         assert_eq!(parse_btc_amount("abc"), None);
-    }
-
-    #[test]
-    fn builds_onchain_uri() {
-        let uri = onchain_uri("tb1qexample", 150_000);
-        assert_eq!(uri, "bitcoin:TB1QEXAMPLE?amount=0.0015");
     }
 
     /// Connects to the build's network with a throwaway wallet.

@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, io, path::PathBuf, sync::OnceLock};
 use bip39::Mnemonic;
 use rand::RngCore;
 
-use crate::state::{Currency, Network, Settings, Unit};
+use crate::state::{Currency, Identity, Network, Settings, Unit};
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -146,14 +146,6 @@ pub fn set_exit_started(started: bool) {
     }
 }
 
-/// Deletes the recovery phrase and wallet state. Settings are kept.
-pub fn wipe() -> io::Result<()> {
-    remove("mnemonic")?;
-    remove("backed_up")?;
-    remove("exit_started")?;
-    remove(MEMOS)
-}
-
 const MEMOS: &str = "memos.json";
 
 /// The user's notes on transactions, by the id the history gives them.
@@ -221,10 +213,45 @@ pub fn load_settings() -> Settings {
         }
     }
     settings.dark_mode = get("dark_mode") != Some("false");
+    settings.identity = load_identity();
     settings
 }
 
+const IDENTITY: &str = "identity.json";
+
+/// The identity the payment portal shows, in a file of its own: the picture is too long a line
+/// for the settings.
+pub fn load_identity() -> Identity {
+    read(IDENTITY)
+        .and_then(|text| {
+            serde_json::from_str(&text)
+                .inspect_err(|e| log::warn!("could not read the identity: {e}"))
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+fn save_identity(identity: &Identity) {
+    if identity.is_empty() {
+        if let Err(e) = remove(IDENTITY) {
+            log::warn!("could not remove the identity: {e}");
+        }
+        return;
+    }
+    let text = match serde_json::to_string(identity) {
+        Ok(text) => text,
+        Err(e) => return log::warn!("could not encode the identity: {e}"),
+    };
+    if read(IDENTITY).as_deref() == Some(text.as_str()) {
+        return;
+    }
+    if let Err(e) = write_private(IDENTITY, &text) {
+        log::warn!("could not save the identity: {e}");
+    }
+}
+
 pub fn save_settings(settings: &Settings) {
+    save_identity(&settings.identity);
     let text = format!(
         "currency={}\nunit={}\nrelays={}\ndark_mode={}\n",
         settings.currency,

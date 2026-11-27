@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A bitcoin wallet for Ark and Cassis, for desktop and Android"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/andunieee/caskade"
 publish = false
 
 # The network is fixed when the app is built, never chosen at runtime. Mutinynet is the default so
@@ -53,10 +54,14 @@ async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 lowercase-hex = "0.1"
 tracing = "0.1"
+# Freya already builds it, for its own images.
+image = "0.25"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 env_logger = "0.11"
 dirs = "6"
+# Freya already builds it, for its error dialogs.
+rfd = "0.17"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"

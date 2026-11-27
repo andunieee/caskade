@@ -162,13 +162,6 @@ impl Wallet {
         self.model.write().backed_up = true;
     }
 
-    /// Deletes the recovery phrase; the app goes back to the welcome screen.
-    pub fn wipe(self) -> Result<(), String> {
-        storage::wipe().map_err(|e| format!("could not wipe wallet: {e}"))?;
-        self.reconnect();
-        Ok(())
-    }
-
     pub fn set_exit_started(mut self, started: bool) {
         storage::set_exit_started(started);
         self.model.write().exit_started = started;
