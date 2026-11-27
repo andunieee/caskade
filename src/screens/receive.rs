@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use freya::{icons::lucide, prelude::*};
 use qrcode::{QrCode, render::svg};
 
@@ -223,9 +221,9 @@ impl Component for CassisLink {
                 let request = made_link.request.clone();
                 link.set(Some(made_link));
                 // Each payer who opens the link gets an invoice of their own: the first one
-                // paid is what was received.
+                // paid is what was received. The store tells when a payment settles.
+                let mut changes = cassis.watch_payments();
                 loop {
-                    async_io::Timer::after(Duration::from_secs(2)).await;
                     if *made.peek() != this {
                         return;
                     }
@@ -236,6 +234,9 @@ impl Component for CassisLink {
                     if let Some(invoice) = paid {
                         received.set(Some(invoice.amount_sat));
                         wallet.refresh().await;
+                        return;
+                    }
+                    if changes.changed().await.is_err() {
                         return;
                     }
                 }

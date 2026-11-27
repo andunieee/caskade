@@ -502,18 +502,33 @@ impl Flow {
         if let Some(watcher) = self.watcher.take() {
             watcher.abort();
         }
-        let (portal, paid) = (self.portal.clone(), paid.clone());
+        let Ok(wallet) = self.portal.wallet() else {
+            return;
+        };
+        let paid = paid.clone();
         let (hash, expires_at) = (
             invoice.body.payment_hash.to_string(),
             invoice.body.expires_at,
         );
         self.watcher = Some(tokio::spawn(async move {
-            while unix_now() < expires_at {
-                if portal.wallet().is_ok_and(|w| w.is_settled(&hash)) {
+            // The claim is written to the store, which tells of it; the timer only ends the
+            // wait when the invoice runs out.
+            let mut changes = wallet.watch_payments();
+            let left = expires_at.saturating_sub(unix_now());
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(left);
+            loop {
+                if wallet.is_settled(&hash) {
                     let _ = paid.send(sats);
                     return;
                 }
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::select! {
+                    changed = changes.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    _ = tokio::time::sleep_until(deadline) => return,
+                }
             }
         }));
     }
