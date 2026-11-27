@@ -342,6 +342,8 @@ pub struct CassisInfo {
     pub refund_at: Option<u64>,
     /// Its HTLC is locked, and neither claimed nor taken back.
     pub htlc_pending: bool,
+    /// Paying it reported an error after locking its coins, which the payee can still claim.
+    pub likely_failed: bool,
     pub expires_at: u64,
     pub route: Vec<RouteHop>,
     pub failed_hop: Option<u32>,
@@ -377,6 +379,7 @@ impl CassisInfo {
             refund_txid: payment.refund_txid.clone(),
             refund_at: payment.refund_at,
             htlc_pending: payment.htlc_pending(),
+            likely_failed: payment.likely_failed(),
             expires_at: payment.expires_at,
             route: payment.route.clone(),
             failed_hop: payment.failed_hop,
@@ -751,7 +754,11 @@ impl Cassis {
                     p.settled_at = Some(unix_now());
                 }
                 Err(error) => {
-                    p.status = PaymentStatus::Failed;
+                    // Once coins are locked the payee can still claim them whatever the report
+                    // says, so the payment stays pending until it is claimed or taken back.
+                    if p.txid.is_none() {
+                        p.status = PaymentStatus::Failed;
+                    }
                     p.error = Some(error.clone());
                 }
             });
@@ -836,14 +843,25 @@ impl Cassis {
     fn reconcile(&self) {
         let now = unix_now();
         for payment in self.0.store.payments() {
-            if payment.status != PaymentStatus::Pending {
+            if payment.status == PaymentStatus::Done {
                 continue;
             }
+            // A payment marked failed may still have been claimed: the node has the last word.
             let settled = self.settled_at(&payment.payment_hash);
+            if settled.is_none() && payment.status != PaymentStatus::Pending {
+                continue;
+            }
             self.0.store.update(&payment.payment_hash, |p| {
                 if let Some(at) = settled {
                     p.status = PaymentStatus::Done;
                     p.settled_at = Some(at);
+                    p.error = None;
+                } else if p.direction == Direction::Sent && p.txid.is_some() {
+                    // Locked coins can be claimed until they are taken back, invoice expired or
+                    // not.
+                    if p.refund_txid.is_some() {
+                        p.status = PaymentStatus::Failed;
+                    }
                 } else if p.expires_at + 3600 < now {
                     p.status = PaymentStatus::Failed;
                     p.error = Some("expired".into());

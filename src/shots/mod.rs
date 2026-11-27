@@ -198,6 +198,7 @@ fn paid(seed: u8, hours: i64, sat: u64, peer: &str, description: &str) -> Histor
             refund_txid: None,
             refund_at: None,
             htlc_pending: false,
+            likely_failed: false,
             expires_at: 0,
             route: Vec::new(),
             failed_hop: None,

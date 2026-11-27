@@ -161,6 +161,12 @@ impl Payment {
         self.locked_sat.saturating_sub(self.amount_sat)
     }
 
+    /// Whether the attempt to pay it reported an error after locking its coins: the payee can
+    /// still claim them until they are taken back.
+    pub fn likely_failed(&self) -> bool {
+        self.status == PaymentStatus::Pending && self.error.is_some()
+    }
+
     /// Whether it locked coins in an HTLC that is neither claimed nor taken back yet.
     pub fn htlc_pending(&self) -> bool {
         self.direction == Direction::Sent

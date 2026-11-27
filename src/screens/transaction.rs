@@ -115,6 +115,7 @@ impl Component for TransactionScreen {
         // A Cassis payment that never locked coins has no Ark transaction.
         let has_txid = !tx.txid.starts_with("cassis:");
         let status = match (&tx.cassis, tx.kind, tx.pending) {
+            (Some(c), _, _) if !c.refund && c.likely_failed => "Pending, likely failed",
             (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Pending => {
                 if c.direction == Direction::Received {
                     "Waiting for the payment"
@@ -161,6 +162,25 @@ impl Component for TransactionScreen {
                     } else {
                         "Payment failed"
                     },
+                    Some(detail),
+                ))
+            }
+            Some(c) if c.likely_failed => {
+                let refund = match c.refund_at {
+                    Some(at) => format!(
+                        "The payee can still claim the locked coins, or they can be taken back {}.",
+                        format_time(at as i64)
+                    ),
+                    None => "The payee can still claim the locked coins, or they can be taken back once the HTLC expires.".to_string(),
+                };
+                let detail = match &c.error {
+                    Some(error) => format!("{error}\n{refund}"),
+                    None => refund,
+                };
+                Some(status_hero(
+                    lucide::circle_alert(),
+                    ACCENT,
+                    "Payment likely failed",
                     Some(detail),
                 ))
             }
@@ -400,6 +420,8 @@ fn htlc_details(c: &CassisInfo, shown: &str) -> Option<Rect> {
                     "State",
                     if c.status == PaymentStatus::Failed {
                         "Locked, to be taken back"
+                    } else if c.likely_failed {
+                        "Locked, likely failed, the payee can still claim it"
                     } else {
                         "Locked, waiting for the payee to claim it"
                     },

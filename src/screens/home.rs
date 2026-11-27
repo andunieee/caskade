@@ -155,6 +155,11 @@ impl Component for LockedHtlcs {
                     format!("Failed, taken back {}", format_relative(at as i64))
                 }
                 (PaymentStatus::Failed, _) => "Failed, being taken back".to_string(),
+                (_, Some(at)) if payment.likely_failed() => format!(
+                    "Pending, likely failed, refund opens {}",
+                    format_relative(at as i64)
+                ),
+                (_, None) if payment.likely_failed() => "Pending, likely failed".to_string(),
                 (_, Some(at)) => format!(
                     "Waiting for the payee, refund opens {}",
                     format_relative(at as i64)
@@ -565,6 +570,10 @@ impl Component for TransactionRow {
                 .cassis
                 .as_ref()
                 .is_some_and(|c| !c.refund && c.status == PaymentStatus::Pending);
+        let likely_failed = tx
+            .cassis
+            .as_ref()
+            .is_some_and(|c| !c.refund && c.likely_failed);
         let mut has_identity = false;
         let (title, badge_icon, badge_color, network) = match (&tx.cassis, tx.kind) {
             (Some(c), _) => {
@@ -675,7 +684,10 @@ impl Component for TransactionRow {
                                     .text_overflow(TextOverflow::Ellipsis)
                                     .text(title),
                             )
-                            .maybe(pending, |el| el.child(pill("Pending", ACCENT)))
+                            .maybe(pending && !likely_failed, |el| {
+                                el.child(pill("Pending", ACCENT))
+                            })
+                            .maybe(likely_failed, |el| el.child(pill("Likely failed", ACCENT)))
                             .maybe(failed && has_identity, |el| {
                                 el.child(pill("Failed", NEGATIVE))
                             }),
