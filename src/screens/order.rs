@@ -858,9 +858,14 @@ impl Component for PayCard {
         let enough = spendable >= offer.amount_sat;
         let amount = format_amount(offer.amount_sat as i64, unit);
 
+        // The sheet can be closed while it pays: the payment goes on at the app root, and the
+        // wallet shows how it went. The invoice is not waiting anymore, so its bar goes too.
         let close = move |_| {
             if let Some(id) = my_op() {
                 wallet.dismiss_operation(id);
+            }
+            if running {
+                unpaid.set(None);
             }
             state.set(None);
         };
@@ -935,7 +940,8 @@ impl Component for PayCard {
                 ACCENT,
                 "Payment pending",
                 Some(
-                    "Locking your coins and paying the invoice. This only takes a moment."
+                    "Locking your coins and paying the invoice. You can close this, the payment \
+                     continues in the background."
                         .to_string(),
                 ),
             )),
@@ -1032,9 +1038,8 @@ impl Component for PayCard {
                 .on_press(pay),
             )
             .child(
-                wide_button("Not now")
+                wide_button(if running { "Close" } else { "Not now" })
                     .flat()
-                    .enabled(!running)
                     .on_press(close),
             )
             .child(
