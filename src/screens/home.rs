@@ -475,8 +475,12 @@ impl Component for BalanceCard {
             from + ((to - from) as f64 * progress).round() as i64
         };
 
-        let main = format_amount(shown_sat, unit);
-        let fiat_text = fiat.approx(shown_sat);
+        // Until the first snapshot arrives there is no balance to show, not a zero one.
+        let (main, fiat_text) = if snapshot.is_some() {
+            (format_amount(shown_sat, unit), fiat.approx(shown_sat))
+        } else {
+            ("Loading…".to_string(), String::new())
+        };
 
         rect()
             .width(Size::fill())
