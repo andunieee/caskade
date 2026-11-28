@@ -252,7 +252,7 @@ impl Component for ReceiveScreen {
                             .maybe_child(payer_chooses.then(divider))
                             .child(option_row(
                                 "Allow reuse",
-                                Some("Can be paid multiple times and saved by payers"),
+                                "Can be paid multiple times and saved by payers",
                                 Switch::new(WritableSetter::new(reusable, move |on| {
                                     reuse.set(Some(on))
                                 }))

@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, io, path::PathBuf, sync::OnceLock};
 use bip39::Mnemonic;
 use rand::RngCore;
 
-use crate::state::{Currency, Identity, Network, Settings, Unit};
+use crate::state::{Currency, Identity, Settings, Unit};
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -25,6 +25,8 @@ pub(crate) fn data_dir() -> PathBuf {
 
 #[cfg(not(target_os = "android"))]
 fn default_data_dir() -> PathBuf {
+    use crate::state::Network;
+
     let base = dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("caskade");
