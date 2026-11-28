@@ -293,30 +293,65 @@ pub fn status_hero(
                 .color(color)
                 .text(title.into()),
         )
-        .maybe_child(detail.map(|detail| {
-            paragraph()
+        .maybe_child(detail.as_ref().map(|detail| {
+            SelectableText::new()
                 .width(Size::fill())
                 .text_align(TextAlign::Center)
                 .font_size(13.)
                 .color(palette().text_secondary)
-                .span(detail)
+                .span(detail.clone())
         }))
+        // A failure's detail is the error, worth copying into a bug report.
+        .maybe_child(
+            detail
+                .filter(|_| color == NEGATIVE)
+                .map(|text| CopyButton { text }),
+        )
 }
 
-/// A tinted message box for errors and results.
+/// A tinted message box for errors and results. Its text can be selected, and errors
+/// ([`NEGATIVE`]) get a button to copy them.
 pub fn banner(text: impl Into<String>, color: Color) -> Rect {
-    rect()
-        .width(Size::fill())
-        .padding(12.)
-        .corner_radius(12.)
-        .background(color.with_a(36))
+    let text = text.into();
+    banner_frame(color)
+        .child(
+            SelectableText::new()
+                .width(Size::flex(1.))
+                .font_size(13.)
+                .color(color)
+                .span(text.clone()),
+        )
+        .maybe_child((color == NEGATIVE).then(|| CopyButton { text }))
+}
+
+/// A banner that does something when pressed, so its text is plain rather than selectable.
+pub fn tappable_banner(
+    text: impl Into<String>,
+    color: Color,
+    mut on_press: impl FnMut() + 'static,
+) -> Rect {
+    banner_frame(color)
+        .cursor(CursorIcon::Pointer)
+        .on_press(move |_| on_press())
         .child(
             paragraph()
-                .width(Size::fill())
+                .width(Size::flex(1.))
                 .font_size(13.)
                 .color(color)
                 .span(text.into()),
         )
+}
+
+fn banner_frame(color: Color) -> Rect {
+    rect()
+        .horizontal()
+        .width(Size::fill())
+        .content(Content::flex())
+        .cross_align(Alignment::center())
+        .spacing(10.)
+        .padding(12.)
+        .corner_radius(12.)
+        .background(color.with_a(36))
 }
 
 /// The fiat currency and its live price, if loaded.

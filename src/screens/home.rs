@@ -392,16 +392,6 @@ impl Component for Reminders {
     }
 }
 
-fn tappable_banner(
-    text: impl Into<String>,
-    color: Color,
-    mut on_press: impl FnMut() + 'static,
-) -> Rect {
-    banner(text, color)
-        .cursor(CursorIcon::Pointer)
-        .on_press(move |_| on_press())
-}
-
 #[derive(PartialEq)]
 struct BalanceCard;
 

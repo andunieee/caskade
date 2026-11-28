@@ -165,6 +165,12 @@ pub fn network_name(id: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default();
+    // Fedimint networks are named by a long federation id or invite.
+    let param = if kind == "Fedimint" {
+        shorten(param, 6, 6)
+    } else {
+        param.to_string()
+    };
     if param.is_empty() {
         kind
     } else {
@@ -216,6 +222,12 @@ mod tests {
         assert_eq!(
             network_name("cashu::mint.example.com"),
             "Cashu (mint.example.com)"
+        );
+        assert_eq!(
+            network_name(
+                "fedimint::fed11qgqzc2nhwden5te0vejkg6tdd9h8gepwvejkg6tdd9h8garhduhx6at5d9h8jmn9wshxxmmd9uqqzgxg6s3evnr6m9zdxr6hxkdkukexpcs3mn7mj3g5pc5dfh63l4tj6g9zk4er"
+            ),
+            "Fedimint (fed11q…9zk4er)"
         );
     }
 
