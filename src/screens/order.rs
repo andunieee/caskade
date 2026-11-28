@@ -1078,6 +1078,8 @@ impl Component for RouteChoice {
         use_future(move || {
             let offer = offer.clone();
             async move {
+                // A route picked before may cross the hop an attempt just failed at.
+                chosen.set(None);
                 let Some(cassis) = wallet.peek_cassis() else {
                     return;
                 };
