@@ -6,7 +6,7 @@
   <Product Id="*" Name="$(var.ProductName)" Language="1033" Version="$(var.Version)" Manufacturer="andunie"
            UpgradeCode="$(var.UpgradeCode)">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
-             Description="Bitcoin wallet for Ark and Cassis" />
+             Description="Bitcoin wallet for Arkade and Cassis" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of $(var.ProductName) is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="caskade.ico" SourceFile="$(var.Icon)" />
@@ -29,7 +29,7 @@
     </DirectoryRef>
     <DirectoryRef Id="ProgramMenuFolder">
       <Component Id="StartMenu" Guid="$(var.MenuGuid)">
-        <Shortcut Id="StartMenuShortcut" Name="$(var.ProductName)" Description="Bitcoin wallet for Ark and Cassis"
+        <Shortcut Id="StartMenuShortcut" Name="$(var.ProductName)" Description="Bitcoin wallet for Arkade and Cassis"
                   Target="[INSTALLDIR]caskade.exe" WorkingDirectory="INSTALLDIR" Icon="caskade.ico" />
         <RegistryValue Root="HKCU" Key="Software\$(var.Package)" Name="shortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>

@@ -75,7 +75,7 @@ fn choose(mut step: State<Step>) -> Rect {
                 .width(Size::fill())
                 .text_align(TextAlign::Center)
                 .color(colors.text_secondary)
-                .span("A bitcoin wallet for Ark: instant offchain payments that you can always take back onchain."),
+                .span("A bitcoin wallet for Arkade: instant offchain payments that you can always take back onchain."),
         )
         .child(
             label()

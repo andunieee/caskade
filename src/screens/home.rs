@@ -670,13 +670,13 @@ impl Component for TransactionRow {
                 "Received".to_string(),
                 lucide::arrow_down_left(),
                 POSITIVE,
-                "Ark",
+                "Arkade",
             ),
             (None, TxKind::Ark) => (
                 "Sent".to_string(),
                 lucide::arrow_up_right(),
                 NEGATIVE,
-                "Ark",
+                "Arkade",
             ),
             (None, TxKind::Boarding) => (
                 "Deposit".to_string(),
@@ -688,7 +688,7 @@ impl Component for TransactionRow {
                 "Settlement".to_string(),
                 lucide::refresh_cw(),
                 ACCENT,
-                "Ark batch",
+                "Arkade batch",
             ),
             (None, TxKind::Offboard) => (
                 "Withdrawal".to_string(),

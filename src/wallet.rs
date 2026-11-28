@@ -56,7 +56,7 @@ impl OpKind {
             OpKind::Settle => "Settling in the next batch…",
             OpKind::Exit => "Broadcasting exit transactions…",
             OpKind::Claim => "Claiming onchain…",
-            OpKind::MoveToArk => "Moving onchain funds to Ark…",
+            OpKind::MoveToArk => "Moving onchain funds to Arkade…",
             OpKind::Cassis => "Paying with Cassis…",
         }
     }

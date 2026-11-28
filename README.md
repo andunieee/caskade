@@ -13,11 +13,11 @@ A Bitcoin wallet for [Arkade](https://arkadeos.com) and [Cassis](https://github.
 
 ## Features
 
-- **Ark**: send and receive offchain, board from onchain, withdraw in a batch, renew VTXOs before expiry, or exit unilaterally.
+- **Arkade**: send and receive offchain, board from onchain, withdraw in a batch, renew virtual outputs before expiry, or exit unilaterally.
 - **Cassis & COP**: scan or paste a `cop://` link (or a domain that publishes one) to open an interactive [Cassis Order Protocol](https://github.com/cassiscash/cassis_order_protocol) session streamed by the merchant. The wallet handles invoices and refunds directly inside the order flow, saves the last screen of each order for offline viewing, and keeps reusable merchants on the Pay screen so you can rename, reorder, or hide them.
-- **Receive**: share a bare Ark address, or share a `cop://` QR code served directly by the wallet while it's open. Request a fixed amount in sats or fiat (converted at payment time), or let the payer choose the amount, see your name and avatar, and attach a note.
-- **Activity & notes**: full history of Ark transactions and Cassis payments with merchant names, icons, payment routes, and underlying HTLCs, plus personal memos on any transaction.
-- **Single seed**: one 12-word recovery phrase derives your Ark keys, Cassis node identity, and HTLC keys.
+- **Receive**: share a bare Arkade address, or share a `cop://` QR code served directly by the wallet while it's open. Request a fixed amount in sats or fiat (converted at payment time), or let the payer choose the amount, see your name and avatar, and attach a note.
+- **Activity & notes**: full history of Arkade transactions and Cassis payments with merchant names, icons, payment routes, and underlying HTLCs, plus personal memos on any transaction.
+- **Single seed**: one 12-word recovery phrase derives your Arkade keys, Cassis node identity, and HTLC keys.
 
 <p align="center">
   <img src="docs/screenshots/home-desktop.png" alt="Home screen on desktop" width="390">
@@ -32,7 +32,7 @@ A Bitcoin wallet for [Arkade](https://arkadeos.com) and [Cassis](https://github.
 
 Download an installer from the [latest release](https://github.com/andunieee/caskade/releases/latest) or use the commands below.
 
-Mainnet and Mutinynet are shipped as separate apps with separate data directories, so both can be installed side by side. The commands below install **mainnet**; replace `mainnet` with `mutinynet` for Arkade's public signet.
+Mainnet and Mutinynet are shipped as separate apps with separate data directories, so both can be installed side by side. The commands below install **mainnet**; replace `mainnet` with `mutinynet` for Arkade's Mutinynet deployment.
 
 <details>
 <summary>Linux</summary>

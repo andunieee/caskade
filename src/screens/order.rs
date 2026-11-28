@@ -991,7 +991,7 @@ impl Component for PayCard {
                     .maybe_child(
                         offer
                             .direct
-                            .then(|| kv_row("Route", "Direct, on this Ark server")),
+                            .then(|| kv_row("Route", "Direct, within Arkade")),
                     )
                     .child(kv_row("Expires", format_time(offer.expires_at as i64))),
             )

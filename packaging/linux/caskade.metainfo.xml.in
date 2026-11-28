@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>@APP_ID@</id>
   <name>@NAME@</name>
-  <summary>Bitcoin wallet for Ark and Cassis</summary>
+  <summary>Bitcoin wallet for Arkade and Cassis</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
   <developer id="dev.caskade"><name>andunie</name></developer>

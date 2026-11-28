@@ -2,7 +2,7 @@
 name = "caskade"
 version = "0.1.0"
 edition = "2024"
-description = "A bitcoin wallet for Ark and Cassis, for desktop and Android"
+description = "A bitcoin wallet for Arkade and Cassis, for desktop and Android"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/andunieee/caskade"
 publish = false

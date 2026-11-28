@@ -86,7 +86,7 @@ pub fn friendly_error(raw: &str) -> String {
     let message = if lower.contains("insufficient") || lower.contains("cannot afford") {
         "Not enough funds for this payment."
     } else if lower.contains("sub-dust") || lower.contains("dust") {
-        "The amount, or the change left over, is below the server's dust limit."
+        "The amount, or the change left over, is below the operator's dust limit."
     } else if lower.contains("duplicated input") || lower.contains("already registered") {
         "These coins are already queued for a batch. Try again in a minute."
     } else if lower.contains("timed out") || lower.contains("deadline") || lower.contains("timeout")
@@ -211,20 +211,17 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
             }
         }
 
-        // Finish Ark transactions that were interrupted, e.g. by the app being killed mid-send.
-        match client.continue_pending_offchain_txs().await {
-            Ok(txids) if !txids.is_empty() => log::info!("finished pending Ark txs: {txids:?}"),
-            Ok(_) => {}
-            Err(e) => log::warn!("could not continue pending Ark txs: {e}"),
-        }
-
-        Ok(Backend(Arc::new(Inner {
+        let inner = Inner {
             client,
             esplora,
             onchain,
             xpriv,
             network,
-        })))
+        };
+        // Finish Arkade transactions that were interrupted, e.g. by the app being killed mid-send.
+        inner.continue_pending_offchain_txs().await;
+
+        Ok(Backend(Arc::new(inner)))
     })
     .await
 }
@@ -874,8 +871,16 @@ impl Backend {
         let inner = self.inner();
         let handle = RUNTIME.spawn(async move {
             let mut backoff = Duration::from_secs(1);
+            let mut reconnecting = false;
             loop {
-                if let Err(e) = inner.watch_once(&on_change).await {
+                let started = tokio::time::Instant::now();
+                let result = inner.watch_once(&on_change, reconnecting).await;
+                reconnecting = true;
+                // Only a connection that held up earns a quick retry, not one that keeps dropping.
+                if started.elapsed() > Duration::from_secs(60) {
+                    backoff = Duration::from_secs(1);
+                }
+                if let Err(e) = result {
                     log::warn!("subscription ended: {e}");
                 }
                 if on_change.is_closed() {
@@ -898,9 +903,22 @@ impl Drop for WatchGuard {
 }
 
 impl Inner {
+    /// Finishes Arkade transactions whose submission was interrupted. Best effort.
+    async fn continue_pending_offchain_txs(&self) {
+        match self.client.continue_pending_offchain_txs().await {
+            Ok(txids) if !txids.is_empty() => log::info!("finished pending Ark txs: {txids:?}"),
+            Ok(_) => {}
+            Err(e) => log::warn!("could not continue pending Ark txs: {e}"),
+        }
+    }
+
+    /// Follows the operator's events for the wallet's scripts until the stream fails. On a
+    /// `reconnecting` call, it first finishes the Arkade transactions the outage may have
+    /// interrupted.
     async fn watch_once(
         &self,
         on_change: &tokio::sync::mpsc::UnboundedSender<()>,
+        reconnecting: bool,
     ) -> Result<(), String> {
         let addresses = |list: Vec<(ArkAddress, ark_core::Vtxo)>| {
             list.into_iter().map(|(a, _)| a).collect::<Vec<_>>()
@@ -921,6 +939,13 @@ impl Inner {
             .get_subscription(id.clone(), None)
             .await
             .map_err(describe)?;
+        if reconnecting {
+            self.continue_pending_offchain_txs().await;
+            // Whatever happened while disconnected has to show.
+            if on_change.send(()).is_err() {
+                return Ok(());
+            }
+        }
         let mut rescan = tokio::time::interval(Duration::from_secs(60));
 
         loop {
@@ -1332,10 +1357,10 @@ fn parse_btc_amount(value: &str) -> Option<u64> {
 }
 
 pub fn parse_ark_address(text: &str, network: bitcoin::Network) -> Result<ArkAddress, String> {
-    let address = ArkAddress::decode(text).map_err(|_| "Not a valid Ark address".to_string())?;
+    let address = ArkAddress::decode(text).map_err(|_| "Not a valid Arkade address".to_string())?;
     let mainnet = address.encode().starts_with("ark1");
     if mainnet != (network == bitcoin::Network::Bitcoin) {
-        return Err("This Ark address is for a different network".to_string());
+        return Err("This Arkade address is for a different network".to_string());
     }
     Ok(address)
 }
@@ -1402,7 +1427,7 @@ pub fn parse_destination(raw: &str, network: bitcoin::Network) -> Result<Destina
         });
     }
     if ArkAddress::decode(body).is_ok() {
-        return Err("This Ark address is for a different network".to_string());
+        return Err("This Arkade address is for a different network".to_string());
     }
     match parse_onchain_address(body, network) {
         Ok(address) => Ok(Destination {
@@ -1411,7 +1436,7 @@ pub fn parse_destination(raw: &str, network: bitcoin::Network) -> Result<Destina
             amount_sat,
         }),
         Err(error) if Address::from_str(body).is_ok() => Err(error),
-        Err(_) => Err("Not an Ark or Bitcoin address".to_string()),
+        Err(_) => Err("Not an Arkade or Bitcoin address".to_string()),
     }
 }
 

@@ -145,7 +145,7 @@ impl Component for PayScreen {
                                 .width(Size::fill())
                                 .text_align(TextAlign::Center)
                                 .color(colors.text_secondary)
-                                .span("Onchain payments join the next Ark batch, which can take a minute. You can leave this screen, the payment keeps going.")
+                                .span("Onchain payments join the next Arkade batch, which can take a minute. You can leave this screen, the payment keeps going.")
                         }))
                         .into_element();
                 }
@@ -177,7 +177,7 @@ impl Component for PayScreen {
                     .filter(|change| *change > 0 && *change < dust)
                     .map(|change| {
                         format!(
-                            "That leaves {} in Ark, below the dust limit. Send the maximum or leave at least {}.",
+                            "That leaves {} in Arkade, below the dust limit. Send the maximum or leave at least {}.",
                             format_amount(change as i64, unit),
                             format_amount(dust as i64, unit)
                         )
@@ -383,7 +383,7 @@ impl Component for PayScreen {
                             .width(Size::fill())
                             .child(kv_row(
                                 "Network",
-                                if onchain { "Onchain, via the next batch" } else { "Ark, instant" },
+                                if onchain { "Onchain, via the next batch" } else { "Arkade, instant" },
                             ))
                             .child(divider())
                             .child(kv_row("Pay to", shorten(&address, 12, 8)))
@@ -411,7 +411,7 @@ impl Component for PayScreen {
                             .width(Size::fill())
                             .font_size(13.)
                             .color(colors.text_secondary)
-                            .span("The fee is taken from your remaining Ark balance; the recipient gets the full amount.")
+                            .span("The fee is taken from your remaining Arkade balance; the recipient gets the full amount.")
                     }))
                     .maybe_child(fee_problem.map(|e| banner(e, NEGATIVE)))
                     .maybe_child(busy_error.read().clone().map(|e| banner(e, NEGATIVE)))
@@ -504,7 +504,7 @@ fn sent(
                     if onchain {
                         "Batch transaction"
                     } else {
-                        "Ark transaction"
+                        "Arkade transaction"
                     },
                     &txid,
                 )),

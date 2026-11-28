@@ -65,7 +65,7 @@ compile_error!(
 pub enum Network {
     #[cfg_attr(not(feature = "mainnet"), allow(dead_code))]
     Mainnet,
-    /// Arkade's public signet deployment.
+    /// Arkade's Mutinynet deployment, a signet with 30 second blocks.
     #[cfg_attr(any(feature = "mainnet", feature = "regtest"), allow(dead_code))]
     Mutinynet,
     #[cfg_attr(not(feature = "regtest"), allow(dead_code))]

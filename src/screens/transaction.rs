@@ -78,19 +78,19 @@ impl Component for TransactionScreen {
             TxKind::Boarding => (
                 "Deposit",
                 Some(
-                    "Bitcoin sent onchain to the deposit address. It moves into Ark when it joins a batch.",
+                    "Bitcoin sent onchain to the deposit address. It moves into Arkade when it joins a batch.",
                 ),
             ),
             TxKind::Settlement => (
                 "Settlement",
                 Some(
-                    "Coins renewed or settled in an Ark batch. The id is the batch's onchain commitment transaction.",
+                    "Coins renewed or settled in an Arkade batch. The id is the batch's onchain commitment transaction.",
                 ),
             ),
             TxKind::Offboard => (
                 "Onchain withdrawal",
                 Some(
-                    "Coins sent onchain through an Ark batch. The id is the batch's commitment transaction.",
+                    "Coins sent onchain through an Arkade batch. The id is the batch's commitment transaction.",
                 ),
             ),
         };
@@ -202,7 +202,7 @@ impl Component for TransactionScreen {
                 "Pending",
                 Some(
                     match tx.kind {
-                        TxKind::Ark => "Pre-confirmed, settles in the next Ark batch.",
+                        TxKind::Ark => "Pre-confirmed, settles in the next Arkade batch.",
                         _ => "Waiting for an onchain confirmation.",
                     }
                     .to_string(),
@@ -262,7 +262,7 @@ impl Component for TransactionScreen {
                                     if tx.kind.onchain() {
                                         "Onchain transaction id"
                                     } else {
-                                        "Ark transaction id"
+                                        "Arkade transaction id"
                                     },
                                     &tx.txid,
                                 ))

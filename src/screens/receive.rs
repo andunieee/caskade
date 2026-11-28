@@ -109,7 +109,7 @@ impl Component for ReceiveScreen {
             (_, None) => (None, "Waiting for the wallet to connect…"),
             (Kind::Ark, Some(s)) => (
                 Some(s.ark_address.clone()),
-                "Share this address to receive offchain payments from any Ark wallet. A bare address carries no amount.",
+                "Share this address to receive offchain payments from any Arkade wallet. A bare address carries no amount.",
             ),
             (Kind::Cassis, Some(_)) => (None, "Scan with any Cassis wallet."),
         };
@@ -139,7 +139,7 @@ impl Component for ReceiveScreen {
                                     .cursor(CursorIcon::Pointer)
                                     .selected(kind() == Kind::Ark)
                                     .on_press(move |_| kind.set(Kind::Ark))
-                                    .child("Ark"),
+                                    .child("Arkade"),
                             ),
                     )
                     .map(address, |el, address| el.child(AddressView { address }))

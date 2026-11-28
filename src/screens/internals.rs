@@ -95,21 +95,21 @@ impl Component for InternalsScreen {
                     .spacing(20.)
                     .child(OperationBanner)
                     .child(section(
-                        "Server",
+                        "Operator",
                         rect()
                             .width(Size::fill())
                             .child(kv_row("Network", network.to_string()))
                             .child(divider())
-                            .child(kv_row("Ark server", ark_server))
+                            .child(kv_row("Operator", ark_server))
                             .child(divider())
-                            .child(kv_row("Server version", server.version.clone()))
+                            .child(kv_row("Operator version", server.version.clone()))
                             .child(divider())
                             .child(kv_row("Dust limit", format_amount(server.dust_sat as i64, unit)))
                             .maybe_child(server.vtxo_min_sat.map(|min| {
                                 rect()
                                     .width(Size::fill())
                                     .child(divider())
-                                    .child(kv_row("Min. VTXO", format_amount(min as i64, unit)))
+                                    .child(kv_row("Min. virtual output", format_amount(min as i64, unit)))
                             }))
                             .maybe_child(server.utxo_min_sat.map(|min| {
                                 rect()
@@ -152,7 +152,7 @@ impl Component for InternalsScreen {
                             .child(kv_row("Onchain wallet", format_amount(snapshot.onchain_sat as i64, unit))),
                     ))
                     .child(section(
-                        "VTXOs",
+                        "Virtual outputs",
                         rect()
                             .width(Size::fill())
                             .child(kv_row(
@@ -185,7 +185,7 @@ impl Component for InternalsScreen {
                                     .width(Size::fill())
                                     .spacing(8.)
                                     .padding((10., 0., 6., 0.))
-                                    .child(hint("VTXOs renew automatically while the app is open. Tap outputs above to select and renew them early."))
+                                    .child(hint("Virtual outputs renew automatically while the app is open. Tap outputs above to select and renew them early."))
                                     .maybe_child((!fee_text.is_empty()).then(|| hint(fee_text)))
                                     .child(
                                         Button::new()
@@ -351,7 +351,7 @@ impl Component for OnchainWallet {
                                     b.move_onchain_to_ark().await.map(Some)
                                 });
                             })
-                            .child("Move everything to Ark"),
+                            .child("Move everything to Arkade"),
                     ),
             )
     }
@@ -443,7 +443,7 @@ impl Component for UnilateralExit {
             .spacing(8.)
             .padding((10., 0., 10., 0.))
             .child(hint(
-                "If the Ark server disappears or refuses to cooperate, your VTXOs can be published onchain without it. Each step needs a confirmation, and after the last one the coins are locked for the exit delay before you can claim them. This costs onchain fees, paid by the onchain wallet, and cannot be undone.",
+                "If the operator disappears or refuses to cooperate, your virtual outputs can be published onchain without it. Each step needs a confirmation, and after the last one the coins are locked for the exit delay before you can claim them. This costs onchain fees, paid by the onchain wallet, and cannot be undone.",
             ))
             .maybe_child(exit_started.then(|| {
                 banner("An exit is in progress. Automatic renewal is paused.", ACCENT)
@@ -473,7 +473,7 @@ impl Component for UnilateralExit {
                     .width(Size::fill())
                     .spacing(8.)
                     .child(banner(
-                        "Start the exit? Your Ark balance will move onchain over several blocks and you pay the fees. Only do this if the server is not working.",
+                        "Start the exit? Your Arkade balance will move onchain over several blocks and you pay the fees. Only do this if the operator is not working.",
                         NEGATIVE,
                     ))
                     .child(
@@ -519,7 +519,7 @@ impl Component for UnilateralExit {
                 label()
                     .font_size(13.)
                     .color(colors.text_secondary)
-                    .text("No VTXOs to exit.")
+                    .text("No virtual outputs to exit.")
             }))
     }
 }
@@ -541,7 +541,7 @@ fn exit_status(plan: &ExitPlan, snapshot: &Snapshot, unit: Unit) -> Rect {
             } else {
                 format!("{}/{} confirmed", branch.confirmed, branch.total)
             };
-            kv_row(format!("VTXO {}", i + 1), state)
+            kv_row(format!("Virtual output {}", i + 1), state)
         }))
         .maybe_child((plan.remaining() > 0).then(|| {
             kv_row(
@@ -566,7 +566,7 @@ fn exit_status(plan: &ExitPlan, snapshot: &Snapshot, unit: Unit) -> Rect {
             label()
                 .font_size(13.)
                 .color(colors.text_secondary)
-                .text("Every VTXO is published or there are none left.")
+                .text("Every virtual output is published or there are none left.")
         }))
 }
 
@@ -663,7 +663,7 @@ impl Component for Claim {
             .spacing(8.)
             .padding((10., 0., 10., 0.))
             .child(hint(
-                "Sweep expired deposits and exited VTXOs directly to an onchain address.",
+                "Sweep expired deposits and exited virtual outputs directly to an onchain address.",
             ))
             .maybe_child(summary)
             .child(label().text("Send to"))

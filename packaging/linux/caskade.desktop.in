@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=@NAME@
-GenericName=Ark wallet
-Comment=Bitcoin wallet for Ark and Cassis
+GenericName=Arkade wallet
+Comment=Bitcoin wallet for Arkade and Cassis
 Exec=@EXEC@
 Icon=@APP_ID@
 Terminal=false
 Categories=Finance;Utility;
-Keywords=bitcoin;ark;cassis;wallet;
+Keywords=bitcoin;arkade;ark;cassis;wallet;
 StartupNotify=true
 StartupWMClass=@APP_ID@

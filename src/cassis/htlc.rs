@@ -172,7 +172,7 @@ impl ArkHtlcs {
             .await?
             .into_iter()
             .find(|vtxo| vtxo.amount >= amount)
-            .ok_or_else(|| failed("no unspent VTXO of the HTLC at the VHTLC address"))?;
+            .ok_or_else(|| failed("no unspent virtual output of the HTLC at the VHTLC address"))?;
         let (address, _) = client.get_offchain_address().await.map_err(failed)?;
         let (leaf, locktime) = match preimage {
             Some(_) => (script.claim_script(), None),
@@ -218,7 +218,7 @@ impl ArkHtlcs {
             .signed_checkpoint_txs
             .first()
             .cloned()
-            .ok_or_else(|| failed("the server returned no checkpoint"))?;
+            .ok_or_else(|| failed("the operator returned no checkpoint"))?;
         sign_checkpoint_transaction(sign, &mut checkpoint).map_err(failed)?;
         tokio::time::timeout(
             RPC_TIMEOUT,
@@ -262,7 +262,7 @@ impl ArkHtlcs {
             .map_err(failed)?;
         if !expiring().await?.is_empty() {
             return Err(NetworkError::invalid(
-                "the server's batches expire before this payment would, even renewed",
+                "the operator's batches expire before this payment would, even renewed",
             ));
         }
         Ok(())
@@ -350,7 +350,7 @@ impl HtlcFunder for ArkHtlcs {
         let amount_sat = sats_for_msat(request.amount_msat);
         if amount_sat < operator.dust_sat {
             return Err(NetworkError::invalid(format!(
-                "{amount_sat} sats is below the server's dust limit of {} sats",
+                "{amount_sat} sats is below the operator's dust limit of {} sats",
                 operator.dust_sat
             )));
         }
@@ -454,7 +454,9 @@ impl HtlcReceiver for ArkHtlcs {
             .await?
             .into_iter()
             .next()
-            .ok_or_else(|| NetworkError::not_yet("no unspent VTXO at the VHTLC address"))?;
+            .ok_or_else(|| {
+                NetworkError::not_yet("no unspent virtual output at the VHTLC address")
+            })?;
         if vtxo.amount < Amount::from_sat(sats_for_msat(htlc.amount_msat)) {
             return Err(NetworkError::invalid("VHTLC is worth less than the HTLC"));
         }
