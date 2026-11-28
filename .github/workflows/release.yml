@@ -143,6 +143,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The runner's disk is small and hdiutil needs room for a temporary image, so drop the Xcode
+      # simulator runtimes and other caches the build does not use.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes/* \
+                      /Library/Developer/CoreSimulator/Caches/* \
+                      "$HOME/Library/Developer/Xcode/DerivedData/"* \
+                      "$HOME/Library/Caches/Homebrew/"*
+          df -h /
+
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
