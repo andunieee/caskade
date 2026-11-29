@@ -229,7 +229,9 @@ impl Component for IdentitySettings {
             }
         });
 
-        let choose = move |_| {
+        // Under this component's scope: by default the task would belong to the button, which
+        // the loader replaces as soon as `busy` is set, cancelling it.
+        let choose = EventHandler::new_current(move |_| {
             if busy() {
                 return;
             }
@@ -256,7 +258,7 @@ impl Component for IdentitySettings {
                     None => {}
                 }
             });
-        };
+        });
 
         rect()
             .width(Size::fill())
