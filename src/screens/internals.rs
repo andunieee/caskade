@@ -363,18 +363,29 @@ struct UnilateralExit;
 
 impl Component for UnilateralExit {
     fn render(&self) -> impl IntoElement {
+        // The panel's hooks live in a component of their own, so none are skipped while there is
+        // no snapshot yet.
+        match use_wallet().model.read().snapshot.clone() {
+            Some(snapshot) => ExitPanel { snapshot }.into_element(),
+            None => rect().into_element(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct ExitPanel {
+    snapshot: Snapshot,
+}
+
+impl Component for ExitPanel {
+    fn render(&self) -> impl IntoElement {
         let wallet = use_wallet();
         let unit = use_settings().read().unit;
         let mut plan = use_state(|| Load::<ExitPlan>::Idle);
         let mut confirming = use_state(|| false);
         let colors = palette();
-        let (exit_started, snapshot) = {
-            let model = wallet.model.read();
-            (model.exit_started, model.snapshot.clone())
-        };
-        let Some(snapshot) = snapshot else {
-            return rect();
-        };
+        let exit_started = wallet.model.read().exit_started;
+        let snapshot = self.snapshot.clone();
         let busy = wallet.busy();
         let exits = snapshot.exits.clone();
         let no_exits = exits.is_empty();
