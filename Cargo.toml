@@ -84,3 +84,10 @@ path = "src/main.rs"
 freya-testing = "=0.6.0-alpha.1"
 rqrr = { version = "0.11", default-features = false }
 
+
+# The local cassis checkout, until its route finder is tagged.
+[patch."https://github.com/andunieee/cassis"]
+cassis-arkade = { path = "../cassis/networks/cassis-arkade" }
+cassis-core = { path = "../cassis/cassis-core" }
+cassis-networks = { path = "../cassis/cassis-networks" }
+cassis-wallet = { path = "../cassis/cassis-wallet" }

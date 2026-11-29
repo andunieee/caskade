@@ -22,7 +22,11 @@ use bip39::Mnemonic;
 use bitcoin::hashes::{Hash, sha256};
 use cassis_core::routing::HopId;
 use cassis_core::{Invoice, InvoiceReceiver, NetworkId, keys::NodeKeys, sats_for_msat, unix_now};
-use cassis_wallet::{Node, NodeConfig, db::TransactionHash, node::PayRoute};
+use cassis_wallet::{
+    DEFAULT_SETTLE_INTERVAL, Node, NodeConfig,
+    db::TransactionHash,
+    node::{PayRoute, RouteFinder},
+};
 use serde_json::Value;
 
 use crate::ark::{Backend, HistoryEntry, TxKind, on_runtime};
@@ -123,6 +127,7 @@ async fn node_for(mnemonic: &Mnemonic) -> Result<Home, String> {
             db,
             span: tracing::info_span!("caskade"),
             serve: true,
+            settle_interval: DEFAULT_SETTLE_INTERVAL,
         },
         Vec::new(),
     )
@@ -212,6 +217,8 @@ pub struct PaymentOffer {
     pub expires_at: u64,
     /// Whether it is payable on the wallet's own network, without a route.
     pub direct: bool,
+    /// Whether it is payable on other networks too, over a route.
+    pub routed: bool,
 }
 
 impl PaymentOffer {
@@ -294,6 +301,18 @@ impl PaymentOffer {
 impl PartialEq for PaymentOffer {
     fn eq(&self, other: &Self) -> bool {
         self.invoice.body.payment_hash == other.invoice.body.payment_hash
+    }
+}
+
+/// The ways to pay an invoice, best first, as the payment screen goes through them: the direct
+/// one when there is one, then routes over the other networks it accepts, around the hops
+/// attempts to pay it failed at. Cheap to clone.
+#[derive(Clone)]
+pub struct Routes(Arc<tokio::sync::Mutex<RouteFinder>>);
+
+impl PartialEq for Routes {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -578,88 +597,112 @@ impl Cassis {
         let invoice: Invoice =
             serde_json::from_value(invoice).map_err(|e| format!("not a Cassis invoice: {e}"))?;
         invoice.verify()?;
-        let direct = invoice
-            .body
-            .networks
-            .iter()
-            .any(|n| *n.target.network() == self.0.network);
+        let networks = || invoice.body.networks.iter().map(|n| n.target.network());
+        let direct = networks().any(|n| *n == self.0.network);
+        let routed = networks().any(|n| *n != self.0.network);
         Ok(PaymentOffer {
             amount_sat: sats_for_msat(invoice.body.amount_msat),
             payee: invoice.receiver.payee().to_string(),
             description: invoice.body.description.clone(),
             expires_at: invoice.body.expires_at,
             direct,
+            routed,
             invoice,
         })
     }
 
-    /// Up to `n` routes to pay `offer` over, cheapest first, around the hops earlier attempts to
-    /// pay it failed at.
-    pub async fn routes(
+    /// The ways to pay `offer`, over the routers announced on `relays`.
+    pub fn routes(&self, offer: &PaymentOffer, relays: Vec<String>) -> Routes {
+        let mut finder = RouteFinder::new(offer.invoice.clone(), self.0.network.clone(), relays);
+        let failed_hops = self
+            .0
+            .store
+            .payment(&offer.payment_hash())
+            .map(|p| p.failed_hops)
+            .unwrap_or_default();
+        hop_ids(&failed_hops)
+            .into_iter()
+            .for_each(|hop| finder.skip_hop(hop));
+        Routes(Arc::new(tokio::sync::Mutex::new(finder)))
+    }
+
+    /// `options` but the ones over a hop an attempt to pay `offer` failed at.
+    pub fn around_failed_hops(
         &self,
         offer: &PaymentOffer,
-        relays: Vec<String>,
+        mut options: Vec<RouteOption>,
+    ) -> Vec<RouteOption> {
+        let failed = self
+            .0
+            .store
+            .payment(&offer.payment_hash())
+            .map(|p| hop_ids(&p.failed_hops))
+            .unwrap_or_default();
+        options.retain(|option| {
+            !option
+                .route
+                .hops
+                .iter()
+                .any(|hop| failed.contains(&hop.id()))
+        });
+        options
+    }
+
+    /// Up to `n` more of `routes`, to pay `offer` over. `Err` when there is none, saying why.
+    pub async fn more_routes(
+        &self,
+        routes: &Routes,
+        offer: &PaymentOffer,
         n: usize,
     ) -> Result<Vec<RouteOption>, String> {
-        let (cassis, offer) = (self.clone(), offer.clone());
+        let (cassis, routes, offer) = (self.clone(), routes.clone(), offer.clone());
         on_runtime(async move {
-            let inner = &cassis.0;
-            let hash = offer.invoice.body.payment_hash.to_string();
-            let failed_hops = inner
-                .store
-                .payment(&hash)
-                .map(|p| p.failed_hops)
-                .unwrap_or_default();
             // The names routers published, as earlier payments learned them.
-            let names: HashMap<String, String> = inner
+            let names: HashMap<String, String> = cassis
+                .0
                 .store
                 .payments()
                 .into_iter()
                 .flat_map(|p| p.route)
                 .filter_map(|hop| Some((hop.router_key()?.to_hex(), hop.name?)))
                 .collect();
-            let routes = inner
-                .node
-                .find_routes(
-                    &offer.invoice,
-                    &inner.network,
-                    &relays,
-                    n,
-                    &hop_ids(&failed_hops),
-                    &HashSet::new(),
-                )
-                .await?;
-            Ok(routes
-                .into_iter()
-                .map(|route| RouteOption {
-                    hops: route
-                        .hops
-                        .iter()
-                        .map(|hop| RouteHop {
-                            name: names.get(&hop.node_pubkey.to_hex()).cloned(),
-                            ..route_hop(hop)
-                        })
-                        .collect(),
-                    fee_msat: route
-                        .cost_msat()
-                        .saturating_sub(offer.invoice.body.amount_msat),
-                    route,
-                })
-                .collect())
+            let mut finder = routes.0.lock().await;
+            let mut found = Vec::new();
+            while found.len() < n {
+                match finder.next().await {
+                    Ok(route) => found.push(RouteOption {
+                        hops: route
+                            .hops
+                            .iter()
+                            .map(|hop| RouteHop {
+                                name: names.get(&hop.node_pubkey.to_hex()).cloned(),
+                                ..route_hop(hop)
+                            })
+                            .collect(),
+                        fee_msat: route
+                            .cost_msat()
+                            .saturating_sub(offer.invoice.body.amount_msat),
+                        route,
+                    }),
+                    Err(error) if found.is_empty() => return Err(error),
+                    Err(_) => break,
+                }
+            }
+            Ok(found)
         })
         .await
     }
 
-    /// Pays `offer` from the wallet over `route`, or the cheapest route there is, noting `notes`
-    /// in the history. Returns the Ark transaction that locked it.
+    /// Pays `offer` from the wallet over `route`, or the next of `routes`, noting `notes` in the
+    /// history. Returns the Ark transaction that locked it.
     pub async fn pay(
         &self,
         offer: &PaymentOffer,
         notes: PaymentNotes,
-        relays: Vec<String>,
+        routes: &Routes,
         route: Option<RouteOption>,
     ) -> Result<Option<String>, String> {
-        let (cassis, offer) = (self.clone(), offer.clone());
+        let (cassis, offer, routes) = (self.clone(), offer.clone(), routes.clone());
         on_runtime(async move {
             let inner = &cassis.0;
             let hash = offer.invoice.body.payment_hash.to_string();
@@ -703,7 +746,7 @@ impl Cassis {
             });
 
             // The route picked on the payment screen, unless it crosses a hop an earlier attempt
-            // failed at, or else the cheapest one around those hops.
+            // failed at, or else the next one, which goes around those hops.
             let route = match route.filter(|option| {
                 !option
                     .route
@@ -712,18 +755,7 @@ impl Cassis {
                     .any(|hop| skip_hops.contains(&hop.id()))
             }) {
                 Some(option) => Ok(option.route),
-                None => inner
-                    .node
-                    .find_routes(
-                        &offer.invoice,
-                        &inner.network,
-                        &relays,
-                        1,
-                        &skip_hops,
-                        &HashSet::new(),
-                    )
-                    .await
-                    .map(|mut routes| routes.remove(0)),
+                None => routes.0.lock().await.next().await,
             };
             // The HTLC is funded from the wallet's coins, see [`ArkHtlcs`].
             let outcome = match route {
@@ -737,12 +769,14 @@ impl Cassis {
             };
             // A payment that could not start has no route; otherwise the report says how far it
             // got.
+            let mut failed_hop = None;
             let outcome = outcome.and_then(|report| {
                 let route: Vec<RouteHop> = report.route.iter().map(route_hop).collect();
                 inner.store.update(&hash, |p| p.route = route.clone());
                 name_routers(inner.store.clone(), hash.clone(), report.route.clone());
                 report.outcome.map(|_| ()).map_err(|failure| {
                     if let Some(hop) = &failure.hop {
+                        failed_hop = report.route.get(hop.index).map(|hop| hop.id());
                         inner.store.update(&hash, |p| {
                             p.failed_hop = u32::try_from(hop.index).ok();
                             p.hop_error = Some(hop.error.to_string());
@@ -752,6 +786,9 @@ impl Cassis {
                     failure.message
                 })
             });
+            if let Some(hop) = failed_hop {
+                routes.0.lock().await.skip_hop(hop);
+            }
             inner.store.update(&hash, |p| match &outcome {
                 Ok(()) => {
                     p.status = PaymentStatus::Done;
