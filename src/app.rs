@@ -160,7 +160,12 @@ impl Component for Shell {
                 rect()
             })
             .child(content)
-            .child(if wide { rect() } else { bottom_nav(colors) })
+            // Over the keyboard the tabs would only take room from the field being typed in.
+            .child(if wide || insets.keyboard {
+                rect()
+            } else {
+                bottom_nav(colors)
+            })
     }
 }
 

@@ -90,12 +90,15 @@ class MainActivity : NativeActivity() {
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout()
             )
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            // The keyboard's inset can linger once it is gone, so only a visible one counts.
+            val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime())
+            val ime = if (keyboard) insets.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
             nativeSetInsets(
                 bars.left / density,
                 bars.top / density,
                 bars.right / density,
                 maxOf(bars.bottom, ime) / density,
+                keyboard,
             )
             insets
         }
@@ -109,7 +112,13 @@ class MainActivity : NativeActivity() {
         }
     }
 
-    private external fun nativeSetInsets(left: Float, top: Float, right: Float, bottom: Float)
+    private external fun nativeSetInsets(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        keyboard: Boolean,
+    )
 
     override fun onResume() {
         super.onResume()
