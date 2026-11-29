@@ -3,7 +3,8 @@
 //! While a [`CameraFeed`](crate::scan::CameraFeed) is on screen, `MainActivity` runs CameraX and
 //! hands each frame to `nativeOnCameraFrame`. The frame is turned upright and shown, and a decoder
 //! thread looks for a QR code in the latest one. The contents of the first code found go to the UI
-//! as a `State<Option<String>>`, and the camera stops.
+//! as a `State<Option<String>>`, and the camera pauses. If the code leads nowhere, the screen calls
+//! [`resume`] to start scanning again.
 
 use std::{
     cell::Cell,
@@ -37,6 +38,9 @@ static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
 static FRAME_POSTED: AtomicBool = AtomicBool::new(false);
 /// Whether a code was found since the camera was started: later frames are ignored.
 static FOUND: AtomicBool = AtomicBool::new(false);
+/// The last code delivered. It is ignored until a frame without a code shows it has left the
+/// view, so a code that led nowhere is not handled over and over.
+static LAST: Mutex<Option<String>> = Mutex::new(None);
 /// Frames for the decoder thread. It holds one: when it is busy, newer frames skip decoding.
 static DECODER: OnceLock<SyncSender<Luma>> = OnceLock::new();
 
@@ -63,13 +67,27 @@ pub fn use_scan_result() -> State<Option<String>> {
 pub fn start(preview: Preview) {
     PREVIEW.with(|cell| cell.set(Some(preview)));
     FOUND.store(false, Ordering::SeqCst);
+    LAST.lock().unwrap().take();
     call_activity(jni_str!("startCamera"));
+}
+
+/// Starts the camera again after a scanned code led nowhere, if it is still shown.
+pub fn resume() {
+    if PREVIEW.with(Cell::get).is_some() {
+        FOUND.store(false, Ordering::SeqCst);
+        call_activity(jni_str!("startCamera"));
+    }
+}
+
+/// Stops the camera but keeps the preview it is shown in, so [`resume`] can start it again.
+fn pause() {
+    call_activity(jni_str!("stopCamera"));
 }
 
 /// Stops the camera and forgets the preview it was shown in.
 fn stop() {
     PREVIEW.with(|cell| cell.set(None));
-    call_activity(jni_str!("stopCamera"));
+    pause();
 }
 
 /// Stops the camera if it is still shown in `preview`, and not in a preview that came after it.
@@ -83,7 +101,7 @@ fn deliver(contents: String) {
     *PENDING.lock().unwrap() = Some(contents.clone());
 
     post_to_ui(move |_| {
-        stop();
+        pause();
         RESULT.with(|cell| {
             if let Some(mut state) = cell.get() {
                 PENDING.lock().unwrap().take();
@@ -135,9 +153,20 @@ fn decode_frames(frames: Receiver<Luma>) {
         if FOUND.load(Ordering::SeqCst) {
             continue;
         }
-        if let Some(contents) = decode(&luma) {
-            if !FOUND.swap(true, Ordering::SeqCst) {
-                deliver(contents);
+        match decode(&luma) {
+            Some(contents) => {
+                // The same code is still in view after it was handled: wait until it leaves.
+                if LAST.lock().unwrap().as_deref() == Some(contents.as_str()) {
+                    continue;
+                }
+                *LAST.lock().unwrap() = Some(contents.clone());
+                if !FOUND.swap(true, Ordering::SeqCst) {
+                    deliver(contents);
+                }
+            }
+            // Nothing in view, so the last code has left it and can be scanned again.
+            None => {
+                LAST.lock().unwrap().take();
             }
         }
     }

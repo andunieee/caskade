@@ -27,12 +27,16 @@ struct Opener {
 
 impl Opener {
     /// Opens the payment screen or the order for `raw`, or reports why it can't be paid.
-    fn open(mut self, raw: &str) {
+    /// `from_scan` means the scanner found `raw`, and it starts scanning again if nothing opens.
+    fn open(mut self, raw: &str, from_scan: bool) {
         let text = raw.trim().to_string();
         if text.to_ascii_lowercase().starts_with("cop://") {
             match CopUri::parse(&text) {
                 Ok(uri) => self.open_order(uri),
-                Err(e) => self.error.set(Some(e.to_string())),
+                Err(e) => {
+                    self.error.set(Some(e.to_string()));
+                    rescan(from_scan);
+                }
             }
             return;
         }
@@ -51,6 +55,7 @@ impl Opener {
         // A web address may publish an order (`<link rel="cassis-order">`).
         if !text.contains('.') || text.contains(char::is_whitespace) || *self.resolving.peek() {
             self.error.set(Some(message));
+            rescan(from_scan);
             return;
         }
         self.resolving.set(true);
@@ -64,9 +69,11 @@ impl Opener {
             self.resolving.set(false);
             match resolved {
                 Ok(uri) => self.open_order(uri),
-                Err(e) => self
-                    .error
-                    .set(Some(format!("{message}. As a web address: {e}"))),
+                Err(e) => {
+                    self.error
+                        .set(Some(format!("{message}. As a web address: {e}")));
+                    rescan(from_scan);
+                }
             }
         });
     }
@@ -80,6 +87,14 @@ impl Opener {
     }
 }
 
+/// Starts the scanner again when a scanned code did not open anything.
+fn rescan(from_scan: bool) {
+    if from_scan {
+        #[cfg(target_os = "android")]
+        crate::scanner::resume();
+    }
+}
+
 #[derive(PartialEq)]
 pub struct SendScreen;
 
@@ -89,7 +104,6 @@ impl Component for SendScreen {
         let manual = use_state(String::new);
         let error = use_state(|| None::<String>);
         let resolving = use_state(|| false);
-        let live = use_state(|| false);
         let pending_order = use_pending_order();
         let network = Network::CURRENT;
         let has_manual = !manual.read().trim().is_empty();
@@ -104,13 +118,11 @@ impl Component for SendScreen {
         #[cfg(target_os = "android")]
         {
             let mut scan = crate::scanner::use_scan_result();
-            let mut live = live;
             use_side_effect(move || {
                 let scanned = scan.read().clone();
                 if let Some(contents) = scanned {
                     scan.set(None);
-                    live.set(false);
-                    opener.open(&contents);
+                    opener.open(&contents, true);
                 }
             });
         }
@@ -125,11 +137,9 @@ impl Component for SendScreen {
                     .padding((4., 16., 24., 16.))
                     .spacing(16.)
                     .cross_align(Alignment::center())
-                    .maybe_child(cfg!(target_os = "android").then(|| Viewfinder {
-                        size: VIEWFINDER,
-                        live: live(),
-                        toggle: Some(live),
-                    }))
+                    .maybe_child(
+                        cfg!(target_os = "android").then(|| Viewfinder { size: VIEWFINDER }),
+                    )
                     .child(
                         Button::new()
                             .cursor(CursorIcon::Pointer)
@@ -137,7 +147,7 @@ impl Component for SendScreen {
                             .width(Size::fill())
                             .filled()
                             .on_press(move |_| match Clipboard::get() {
-                                Ok(text) => opener.open(&text),
+                                Ok(text) => opener.open(&text, false),
                                 Err(_) => {
                                     let mut error = error;
                                     error.set(Some("Clipboard is empty".to_string()))
@@ -156,7 +166,7 @@ impl Component for SendScreen {
                         Input::new(manual)
                             .width(Size::fill())
                             .placeholder("Ark or Bitcoin address, cop:// order or web address")
-                            .on_submit(move |text: String| opener.open(&text)),
+                            .on_submit(move |text: String| opener.open(&text, false)),
                     )
                     .maybe_child(
                         error
@@ -171,7 +181,7 @@ impl Component for SendScreen {
                             .width(Size::fill())
                             .outline()
                             .enabled(has_manual && !resolving())
-                            .on_press(move |_| opener.open(&manual.read()))
+                            .on_press(move |_| opener.open(&manual.read(), false))
                             .child(if resolving() {
                                 "Looking up the order…"
                             } else {
