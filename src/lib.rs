@@ -45,6 +45,20 @@ fn android_main(droid_app: winit::platform::android::activity::AndroidApp) {
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );
 
+    // ark-client's default `tls-native-roots` makes tonic refuse to connect when
+    // rustls-native-certs finds no system certificates, and it doesn't know where Android keeps
+    // them. Point it there before any thread is started. Since Android 14 the up-to-date store is
+    // the updatable conscrypt APEX one; the /system one is its frozen fallback.
+    if std::env::var_os("SSL_CERT_DIR").is_none() {
+        // SAFETY: none of our threads exist yet, so nothing reads the environment concurrently.
+        unsafe {
+            std::env::set_var(
+                "SSL_CERT_DIR",
+                "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts",
+            )
+        };
+    }
+
     let event_loop = EventLoop::<NativeEvent>::with_user_event()
         .with_android_app(droid_app.clone())
         .build()
