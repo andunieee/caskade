@@ -725,6 +725,25 @@ fn wide_button(text: impl Into<String>) -> Button {
         .child(text.into())
 }
 
+/// Actions laid out two to a line: a pair shares the line, and a third goes below them.
+fn action_rows(actions: Vec<Element>) -> Rect {
+    rect()
+        .width(Size::fill())
+        .spacing(8.)
+        .children(actions.chunks(2).map(|row| {
+            rect()
+                .horizontal()
+                .width(Size::fill())
+                .content(Content::flex())
+                .spacing(8.)
+                .children(
+                    row.iter()
+                        .cloned()
+                        .map(|action| rect().width(Size::flex(1.)).child(action).into_element()),
+                )
+        }))
+}
+
 struct SheetView {
     sheet: Sheet,
     state: State<Option<Sheet>>,
@@ -1069,7 +1088,7 @@ impl Component for PayCard {
                 )
             }))
             .maybe_child(start_error.read().clone().map(|e| banner(e, NEGATIVE)))
-            .child(
+            .child(action_rows(vec![
                 wide_button(if running {
                     "Paying…"
                 } else if failed {
@@ -1078,27 +1097,20 @@ impl Component for PayCard {
                     "Pay"
                 })
                 .filled()
-                .enabled(
-                    enough
-                        && !running
-                        && !locked
-                        && !wallet.busy()
-                        // The direct route comes at once; until then there is nothing to pay over.
-                        && (!offer.direct || chosen.read().is_some()),
-                )
-                .on_press(pay),
-            )
-            .child(
+                // With no route to pay over there is nothing to pay or retry.
+                .enabled(enough && !running && !locked && !wallet.busy() && chosen.read().is_some())
+                .on_press(pay)
+                .into_element(),
                 wide_button(if running { "Close" } else { "Not now" })
                     .flat()
-                    .on_press(close),
-            )
-            .child(
+                    .on_press(close)
+                    .into_element(),
                 wide_button("Cancel")
                     .flat()
                     .enabled(!running)
-                    .on_press(cancel),
-            )
+                    .on_press(cancel)
+                    .into_element(),
+            ]))
             .into_element()
     }
 }

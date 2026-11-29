@@ -709,6 +709,11 @@ impl Component for TransactionRow {
         let when = tx.time.map_or("Unconfirmed".to_string(), format_time);
         let subtitle = format!("{when} · {network}");
         let memo = use_memos().read().get(&tx.txid).cloned();
+        let payer_note = tx
+            .cassis
+            .as_ref()
+            .and_then(|c| c.payer_note.clone())
+            .filter(|note| !note.is_empty());
 
         rect()
             .horizontal()
@@ -758,6 +763,14 @@ impl Component for TransactionRow {
                             .max_lines(1)
                             .text_overflow(TextOverflow::Ellipsis)
                             .text(memo)
+                    }))
+                    .maybe_child(payer_note.map(|note| {
+                        label()
+                            .font_size(13.)
+                            .color(colors.text_secondary)
+                            .max_lines(1)
+                            .text_overflow(TextOverflow::Ellipsis)
+                            .text(format!("“{note}”"))
                     }))
                     .maybe_child(order_description.map(|description| {
                         label()
