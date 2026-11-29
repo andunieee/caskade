@@ -62,7 +62,11 @@ pub async fn fetch() -> Result<Prices, String> {
 }
 
 async fn get_json(url: &str) -> Result<serde_json::Value, String> {
-    reqwest::Client::new()
+    // CoinGecko answers 403 to requests without a descriptive User-Agent.
+    reqwest::Client::builder()
+        .user_agent(concat!("caskade/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?
         .get(url)
         .timeout(std::time::Duration::from_secs(15))
         .send()
