@@ -47,9 +47,9 @@ freya-cop = "0.3.0"
 iroh = "1.0.3"
 hypereffect = "0.7.0"
 base64 = "0.22"
-cassis-core = { git = "https://github.com/andunieee/cassis", tag = "v0.6.0" }
-cassis-networks = { git = "https://github.com/andunieee/cassis", tag = "v0.6.0", features = ["arkade"] }
-cassis-wallet = { git = "https://github.com/andunieee/cassis", tag = "v0.6.0", default-features = false, features = ["arkade"] }
+cassis-core = { git = "https://github.com/andunieee/cassis", tag = "v0.7.0" }
+cassis-networks = { git = "https://github.com/andunieee/cassis", tag = "v0.7.0", features = ["arkade"] }
+cassis-wallet = { git = "https://github.com/andunieee/cassis", tag = "v0.7.0", default-features = false, features = ["arkade"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 lowercase-hex = "0.1"
@@ -83,11 +83,3 @@ path = "src/main.rs"
 [dev-dependencies]
 freya-testing = "=0.6.0-alpha.1"
 rqrr = { version = "0.11", default-features = false }
-
-
-# The local cassis checkout, until its route finder is tagged.
-[patch."https://github.com/andunieee/cassis"]
-cassis-arkade = { path = "../cassis/networks/cassis-arkade" }
-cassis-core = { path = "../cassis/cassis-core" }
-cassis-networks = { path = "../cassis/cassis-networks" }
-cassis-wallet = { path = "../cassis/cassis-wallet" }
