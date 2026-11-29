@@ -83,29 +83,40 @@ pub fn app() -> impl IntoElement {
     Router::<Route>::new(RouterConfig::default).into_element()
 }
 
-#[derive(Routable, Clone, PartialEq)]
-#[rustfmt::skip]
-pub enum Route {
-    #[layout(Shell)]
-        #[route("/", HomeScreen)]
-        Home,
-        #[route("/send", SendScreen)]
-        Send,
-        #[route("/pay/:kind/:address/:amount", PayScreen)]
-        Pay { kind: String, address: String, amount: u64 },
-        #[route("/order", OrderScreen)]
-        Order,
-        #[route("/tx/:txid", TransactionScreen)]
-        Transaction { txid: String },
-        #[route("/receive", ReceiveScreen)]
-        Receive,
-        #[route("/activity", ActivityScreen)]
-        Activity,
-        #[route("/internals", InternalsScreen)]
-        Internals,
-        #[route("/settings", SettingsScreen)]
-        Settings,
+mod route {
+    // The router parses each path segment with `map_err`, and a `String` segment cannot fail, so
+    // the closure it writes takes an uninhabited error and the compiler calls the body
+    // unreachable. Only scoping the allow over the derive's output silences it.
+    #![allow(unreachable_code)]
+
+    use super::*;
+
+    #[derive(Routable, Clone, PartialEq)]
+    #[rustfmt::skip]
+    pub enum Route {
+        #[layout(Shell)]
+            #[route("/", HomeScreen)]
+            Home,
+            #[route("/send", SendScreen)]
+            Send,
+            #[route("/pay/:kind/:address/:amount", PayScreen)]
+            Pay { kind: String, address: String, amount: u64 },
+            #[route("/order", OrderScreen)]
+            Order,
+            #[route("/tx/:txid", TransactionScreen)]
+            Transaction { txid: String },
+            #[route("/receive", ReceiveScreen)]
+            Receive,
+            #[route("/activity", ActivityScreen)]
+            Activity,
+            #[route("/internals", InternalsScreen)]
+            Internals,
+            #[route("/settings", SettingsScreen)]
+            Settings,
+    }
 }
+
+pub use route::Route;
 
 #[derive(PartialEq)]
 struct Shell;
