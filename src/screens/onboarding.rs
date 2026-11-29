@@ -141,11 +141,12 @@ pub fn seed_grid(mnemonic: &Mnemonic) -> Rect {
                 .width(Size::fill())
                 .content(Content::flex())
                 .spacing(8.)
+                // The number goes above the word, not beside it: beside it, the widest words
+                // ("mushroom") don't fit a third of a 360dp-wide phone and wrap mid-word.
                 .children(words.iter().enumerate().map(|(col, word)| {
                     rect()
                         .width(Size::flex(1.))
-                        .horizontal()
-                        .spacing(6.)
+                        .spacing(2.)
                         .padding((8., 10.))
                         .corner_radius(10.)
                         .background(colors.surface_primary)
