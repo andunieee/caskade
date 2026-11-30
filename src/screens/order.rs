@@ -1088,29 +1088,33 @@ impl Component for PayCard {
                 )
             }))
             .maybe_child(start_error.read().clone().map(|e| banner(e, NEGATIVE)))
-            .child(action_rows(vec![
-                wide_button(if running {
-                    "Paying…"
-                } else if failed {
-                    "Retry"
-                } else {
-                    "Pay"
-                })
-                .filled()
-                // With no route to pay over there is nothing to pay or retry.
-                .enabled(enough && !running && !locked && !wallet.busy() && chosen.read().is_some())
-                .on_press(pay)
-                .into_element(),
-                wide_button(if running { "Close" } else { "Not now" })
-                    .flat()
-                    .on_press(close)
+            .child(action_rows({
+                let mut actions = vec![
+                    wide_button(if running {
+                        "Paying…"
+                    } else if failed {
+                        "Retry"
+                    } else {
+                        "Pay"
+                    })
+                    .filled()
+                    // With no route to pay over there is nothing to pay or retry.
+                    .enabled(
+                        enough && !running && !locked && !wallet.busy() && chosen.read().is_some(),
+                    )
+                    .on_press(pay)
                     .into_element(),
-                wide_button("Cancel")
-                    .flat()
-                    .enabled(!running)
-                    .on_press(cancel)
-                    .into_element(),
-            ]))
+                    wide_button(if running { "Close" } else { "Not now" })
+                        .flat()
+                        .on_press(close)
+                        .into_element(),
+                ];
+                // A payment under way cannot be canceled anymore, so there is nothing to cancel.
+                if !running {
+                    actions.push(wide_button("Cancel").flat().on_press(cancel).into_element());
+                }
+                actions
+            }))
             .into_element()
     }
 }
