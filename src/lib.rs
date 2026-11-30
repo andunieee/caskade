@@ -59,10 +59,20 @@ fn android_main(droid_app: winit::platform::android::activity::AndroidApp) {
         };
     }
 
-    let event_loop = EventLoop::<NativeEvent>::with_user_event()
+    // winit builds at most one event loop per process, but Android may destroy and recreate the
+    // Activity while the process lives. If that happens there is nothing to run here: return so
+    // android-activity finishes the Activity, and `MainActivity.onDestroy` ends the process so the
+    // next launch starts with a fresh event loop.
+    let event_loop = match EventLoop::<NativeEvent>::with_user_event()
         .with_android_app(droid_app.clone())
         .build()
-        .expect("Failed to build event loop");
+    {
+        Ok(event_loop) => event_loop,
+        Err(err) => {
+            log::error!("Failed to build event loop: {err}");
+            return;
+        }
+    };
 
     crate::android::install_proxy(event_loop.create_proxy());
 

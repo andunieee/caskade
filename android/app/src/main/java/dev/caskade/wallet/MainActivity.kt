@@ -134,6 +134,14 @@ class MainActivity : NativeActivity() {
         cameraLifecycle.moveTo(Lifecycle.State.DESTROYED)
         cameraThread.shutdown()
         super.onDestroy()
+        // winit builds one event loop per process and never tears it down when Android
+        // destroys the Activity. If the process survives, the next launch fails to build
+        // the loop (RecreationAttempt) and the Activity closes right after opening. End
+        // the process so the next launch starts clean. Configuration changes are handled
+        // by the manifest, so this only runs when the Activity is really going away.
+        if (!isChangingConfigurations) {
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 
     /** Starts sending camera frames to Rust, asking for the camera first if needed. Called from Rust. */
