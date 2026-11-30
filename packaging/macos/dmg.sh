@@ -21,7 +21,7 @@ case "$network" in
         exit 1
         ;;
 esac
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+version="${VERSION:-$(git describe --tags --abbrev=0 | sed 's/^v//')}"
 # macOS versions need a major of at least 1
 IFS=. read -r major minor patch <<<"$version"
 bundle_version="$(( major < 1 ? 1 : major )).$minor.$patch"

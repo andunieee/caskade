@@ -32,18 +32,19 @@ jobs:
     name: version
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.cargo.outputs.version }}
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check the tag matches Cargo.toml
-        id: cargo
+        with:
+          fetch-depth: 0 # the tag is the only source of the version
+      - name: Read the version from the git tag
+        id: tag
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
-          [ -n "$version" ] || { echo "no version in Cargo.toml"; exit 1; }
-          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
-            echo "tag ${GITHUB_REF_NAME} != Cargo.toml version ${version}"
-            exit 1
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(git describe --tags --abbrev=0 | sed 's/^v//')"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -57,6 +58,8 @@ jobs:
         network: [mainnet, mutinynet]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # build.rs and Gradle read the version from the tag
 
       - name: Install build dependencies
         run: |
@@ -102,6 +105,8 @@ jobs:
         network: [mainnet, mutinynet]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # build.rs and Gradle read the version from the tag
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -142,6 +147,8 @@ jobs:
         network: [mainnet, mutinynet]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # build.rs and Gradle read the version from the tag
 
       # The runner's disk is small and hdiutil needs room for a temporary image, so drop the Xcode
       # simulator runtimes and other caches the build does not use.
@@ -182,6 +189,8 @@ jobs:
         network: [mainnet, mutinynet]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # build.rs and Gradle read the version from the tag
 
       - uses: dtolnay/rust-toolchain@stable
         with:

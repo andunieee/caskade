@@ -126,7 +126,7 @@ impl Component for SettingsScreen {
                                 "About",
                                 rect()
                                     .width(Size::fill())
-                                    .child(kv_row("Version", env!("CARGO_PKG_VERSION")))
+                                    .child(kv_row("Version", env!("CASKADE_VERSION")))
                                     .child(divider())
                                     .child(link_row("Source code", REPOSITORY)),
                             )),

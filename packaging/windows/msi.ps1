@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..\..")
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
+$version = if ($env:VERSION) { $env:VERSION } else { (git describe --tags --abbrev=0).TrimStart('v') }
 
 if ($Network -eq "mainnet") {
     $package = "caskade"

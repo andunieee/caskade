@@ -26,8 +26,15 @@ val appName = when (network) {
     else -> "Caskade Regtest"
 }
 
-val cargoVersion = Regex("""(?m)^version = "([^"]+)"""")
-    .find(rootProject.file("../Cargo.toml").readText())!!.groupValues[1]
+/** The version comes from the git tag, the same source as the release workflow and the app. */
+val appVersion = run {
+    val process = ProcessBuilder("git", "describe", "--tags", "--abbrev=0")
+        .directory(rootProject.file(".."))
+        .redirectErrorStream(true)
+        .start()
+    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    if (process.waitFor() == 0 && output.isNotEmpty()) output.removePrefix("v") else "0.0.0"
+}
 
 android {
     namespace = "dev.caskade.wallet"
@@ -43,9 +50,9 @@ android {
         if (network != "mainnet") applicationIdSuffix = ".$network"
         minSdk = 24
         targetSdk = 36
-        versionName = cargoVersion
+        versionName = appVersion
         // 0.1.2 -> 1002, 1.4.7 -> 1004007
-        versionCode = cargoVersion.split(".").map { it.toInt() }
+        versionCode = appVersion.split(".").map { it.toInt() }
             .let { it[0] * 1_000_000 + it[1] * 1_000 + it[2] }
         manifestPlaceholders["appName"] = appName
 

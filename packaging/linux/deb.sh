@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 network="${1:-mutinynet}"
 # shellcheck source=packaging/linux/flavor.sh
 source packaging/linux/flavor.sh "$network"
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+version="${VERSION:-$(git describe --tags --abbrev=0 | sed 's/^v//')}"
 [ -d "dist/stage/$network/root" ] || packaging/linux/stage.sh "$network"
 
 dir=$(mktemp -d)/$package
