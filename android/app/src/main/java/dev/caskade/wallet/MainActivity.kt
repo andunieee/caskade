@@ -9,8 +9,6 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.util.Size
-import android.view.SurfaceView
-import android.view.View
 import android.view.ViewGroup
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -49,17 +47,7 @@ class MainActivity : NativeActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     /** Whether the app wants the camera on: it can be asked to stop before it has started. */
     private var cameraWanted = false
-
-    private fun findNativeSurfaceView(view: View): View? {
-        if (view is SurfaceView) return view
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                val found = findNativeSurfaceView(view.getChildAt(i))
-                if (found != null) return found
-            }
-        }
-        return null
-    }
+    private lateinit var textInput: TextInputView
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,14 +91,14 @@ class MainActivity : NativeActivity() {
             insets
         }
 
-        window.decorView.post {
-            findNativeSurfaceView(window.decorView)?.apply {
-                isFocusable = true
-                isFocusableInTouchMode = true
-                requestFocus()
-            }
-        }
+        // Touches go straight to Rust, so the view keeps the focus and the keyboard types in it.
+        textInput = TextInputView(this)
+        addContentView(textInput, ViewGroup.LayoutParams(1, 1))
+        textInput.requestFocus()
     }
+
+    /** Gives the keyboard an empty text, for an input that just got the focus. Called from Rust. */
+    fun restartTextInput() = textInput.restart()
 
     private external fun nativeSetInsets(
         left: Float,

@@ -1413,6 +1413,7 @@ dependencies = [
  "esplora-client 0.12.3",
  "freya",
  "freya-cop",
+ "freya-core",
  "freya-hypereffect",
  "freya-testing",
  "freya-winit",

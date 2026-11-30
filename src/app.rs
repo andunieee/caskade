@@ -125,6 +125,8 @@ impl Component for Shell {
     fn render(&self) -> impl IntoElement {
         let colors = palette();
         let insets = crate::insets::use_insets();
+        #[cfg(target_os = "android")]
+        crate::android::use_text_input();
         let width = Platform::get().current_window().root_size.read().width;
         let wide = width >= SIDEBAR_BREAKPOINT;
         let wallet = use_wallet();

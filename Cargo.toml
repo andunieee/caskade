@@ -67,6 +67,8 @@ android_logger = "0.15"
 # ark-client pulls in reqwest with native-tls, which needs OpenSSL.
 openssl = { version = "0.10", features = ["vendored"] }
 jni = "0.22"
+# Already built by Freya; its events hand the soft keyboard's text to inputs.
+freya-core = "=0.6.0-alpha.1"
 rqrr = { version = "0.11", default-features = false }
 winit = { version = "0.30.12", features = ["android-native-activity", "rwh_06"] }
 
