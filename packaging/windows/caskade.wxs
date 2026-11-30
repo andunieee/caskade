@@ -34,10 +34,24 @@
         <RegistryValue Root="HKCU" Key="Software\$(var.Package)" Name="shortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
+    <!-- cop:// links open their order in the app. Both networks claim them: the one installed last
+         gets them. -->
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Links" Guid="$(var.LinkGuid)">
+        <RegistryKey Root="HKCU" Key="Software\Classes\cop">
+          <RegistryValue Type="string" Value="URL:Cassis Order Protocol" />
+          <RegistryValue Name="URL Protocol" Type="string" Value="" />
+          <RegistryValue Key="DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]caskade.exe&quot;,0" />
+          <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[INSTALLDIR]caskade.exe&quot; &quot;%1&quot;" />
+        </RegistryKey>
+        <RegistryValue Root="HKCU" Key="Software\$(var.Package)" Name="links" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
 
     <Feature Id="Main" Level="1">
       <ComponentRef Id="App" />
       <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="Links" />
     </Feature>
   </Product>
 </Wix>

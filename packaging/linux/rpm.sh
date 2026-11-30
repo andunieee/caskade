@@ -27,6 +27,10 @@ Requires: (openssl-libs or libopenssl3)
 Caskade is an Arkade wallet for desktop and Android that also pays with Cassis.
 %install
 cp -a $root/. %{buildroot}/
+%post
+command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications || true
+%postun
+command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications || true
 %files
 /opt/$package
 /usr/bin/$package
