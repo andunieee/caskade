@@ -2,11 +2,11 @@ name: Release
 
 # Builds every package when a "v" tag is pushed (or by hand, to just check they build):
 #   linux   : .deb, .rpm, .AppImage and a .tar.gz of the portable app (x86_64)
-#   windows : .msi installer and a portable .zip (x86_64)
-#   macos   : .dmg (Apple Silicon, unsigned)
+#   windows : .msi installer and a portable .zip (x86_64), mainnet only
+#   macos   : .dmg (Apple Silicon, unsigned), mainnet only
 #   android : .apk (arm64; signed with the ANDROID_KEYSTORE_* secrets when set, with the debug key otherwise)
-# Both network variants are built: mainnet and mutinynet. The Android package ids differ, so both can
-# be installed side by side on one phone.
+# Linux and Android build both network variants (mainnet and mutinynet); Windows and macOS build only
+# mainnet. The Android package ids differ, so both can be installed side by side on one phone.
 # The Android build signs both build types with the release key, so a local debug APK can update a
 # release one. After the GitHub release, the mainnet .apk goes to Zapstore; it is skipped, with a
 # warning, until its secrets are set (see "Publishing" in the README).
@@ -95,14 +95,14 @@ jobs:
           path: out/
 
   windows:
-    name: windows (${{ matrix.network }}, x86_64)
+    name: windows (mainnet, x86_64)
     needs: version
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        network: [mainnet, mutinynet]
+        network: [mainnet]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -138,13 +138,13 @@ jobs:
           path: out/
 
   macos:
-    name: macos (${{ matrix.network }}, arm64)
+    name: macos (mainnet, arm64)
     needs: version
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
-        network: [mainnet, mutinynet]
+        network: [mainnet]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -266,7 +266,7 @@ jobs:
           set -euo pipefail
           FLAT=$(mktemp -d); NOTES=$(mktemp); cp -v -r dist/*/* "$FLAT"/
           cat > "$NOTES" <<'NOTES'
-          Two network builds are attached: **mainnet** (real bitcoin) and **mutinynet** (Arkade's public signet). They use separate data directories (and separate Android app ids), so both can be installed side by side. See the [Install](https://github.com/andunieee/caskade#install) section of the README.
+          Two network builds are attached for Linux and Android: **mainnet** (real bitcoin) and **mutinynet** (Arkade's public signet). They use separate data directories (and separate Android app ids), so both can be installed side by side. Windows and macOS are mainnet only. See the [Install](https://github.com/andunieee/caskade#install) section of the README.
 
           - **linux**: `.deb` (Debian, Ubuntu), `.rpm` (Fedora, openSUSE), `.AppImage` (any distro, needs FUSE: or run it with `--appimage-extract-and-run`), or `.tar.gz` (unpack and run `bin/caskade`).
           - **windows**: the `-setup-` `.msi` (per user, no admin rights), or extract the `.zip` and run `caskade.exe`. Unsigned: SmartScreen asks "Run anyway".

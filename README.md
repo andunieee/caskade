@@ -32,7 +32,7 @@ A Bitcoin wallet for [Arkade](https://arkadeos.com) and [Cassis](https://github.
 
 Download an installer from the [latest release](https://github.com/andunieee/caskade/releases/latest) or use the commands below.
 
-Mainnet and Mutinynet are shipped as separate apps with separate data directories, so both can be installed side by side. The commands below install **mainnet**; replace `mainnet` with `mutinynet` for Arkade's Mutinynet deployment.
+Mainnet and Mutinynet are shipped as separate apps with separate data directories on Linux and Android, so both can be installed side by side. Windows and macOS builds are mainnet only. The commands below install **mainnet**; on Linux replace `mainnet` with `mutinynet` for Arkade's Mutinynet deployment.
 
 <details>
 <summary>Linux</summary>
