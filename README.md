@@ -14,7 +14,7 @@ A Bitcoin wallet for [Arkade](https://arkadeos.com) and [Cassis](https://github.
 ## Features
 
 - **Arkade**: send and receive offchain, board from onchain, withdraw in a batch, renew virtual outputs before expiry, or exit unilaterally.
-- **Cassis & COP**: scan or paste a `cop://` link (or a domain that publishes one) to open an interactive [Cassis Order Protocol](https://github.com/cassiscash/cassis_order_protocol) session streamed by the merchant. The wallet handles invoices and refunds directly inside the order flow, saves the last screen of each order for offline viewing, and keeps reusable merchants on the Pay screen so you can rename, reorder, or hide them.
+- **Cassis & COP**: scan, paste or tap a `cop://` link (or scan or paste a domain that publishes one) to open an interactive [Cassis Order Protocol](https://github.com/cassiscash/cassis_order_protocol) session streamed by the merchant. The wallet handles invoices and refunds directly inside the order flow, saves the last screen of each order for offline viewing, and keeps reusable merchants on the Pay screen so you can rename, reorder, or hide them.
 - **Receive**: share a bare Arkade address, or share a `cop://` QR code served directly by the wallet while it's open. Request a fixed amount in sats or fiat (converted at payment time), or let the payer choose the amount, see your name and avatar, and attach a note.
 - **Activity & notes**: full history of Arkade transactions and Cassis payments with merchant names, icons, payment routes, and underlying HTLCs, plus personal memos on any transaction.
 - **Single seed**: one 12-word recovery phrase derives your Arkade keys, Cassis node identity, and HTLC keys.

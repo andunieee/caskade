@@ -7,6 +7,7 @@ mod format;
 mod frozen;
 mod icons;
 mod insets;
+pub mod links;
 mod motion;
 mod onchain;
 mod picture;

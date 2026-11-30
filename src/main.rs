@@ -2,6 +2,17 @@ use freya::prelude::{LaunchConfig, WindowConfig, launch};
 
 fn main() {
     env_logger::init();
+    // Opened with a `cop://` link while the app already runs: the running app opens it.
+    let link = caskade::links::link_in(std::env::args().skip(1));
+    if link.as_deref().is_some_and(caskade::links::forward) {
+        return;
+    }
+    caskade::links::listen();
+    if let Some(link) = link {
+        caskade::links::deliver(link);
+    }
+    #[cfg(target_os = "macos")]
+    caskade::links::macos::install();
     let (title, app_id) = if cfg!(feature = "mainnet") {
         ("Caskade", "dev.caskade.wallet")
     } else if cfg!(feature = "regtest") {

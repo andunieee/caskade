@@ -95,7 +95,26 @@ class MainActivity : NativeActivity() {
         textInput = TextInputView(this)
         addContentView(textInput, ViewGroup.LayoutParams(1, 1))
         textInput.requestFocus()
+
+        // Not when Android brings back a destroyed activity: its link was opened already.
+        if (savedInstanceState == null) openLink(intent)
     }
+
+    /** A `cop://` link tapped while the app runs comes in a new intent to this activity. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openLink(intent)
+    }
+
+    /** Hands the `cop://` link `intent` opens, if any, to Rust. */
+    private fun openLink(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val link = intent.dataString ?: return
+        if (link.startsWith("cop:", ignoreCase = true)) nativeOnOpenLink(link)
+    }
+
+    private external fun nativeOnOpenLink(link: String)
 
     /** Gives the keyboard an empty text, for an input that just got the focus. Called from Rust. */
     fun restartTextInput() = textInput.restart()

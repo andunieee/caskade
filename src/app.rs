@@ -139,6 +139,30 @@ impl Component for Shell {
                 order.close(wallet.peek_cassis().as_ref());
             }
         });
+        // A `cop://` link the app was opened with opens its order.
+        let mut pending_order = use_pending_order();
+        use_future(move || async move {
+            loop {
+                let link = crate::links::next().await;
+                let uri = match freya_cop::CopUri::parse(&link) {
+                    Ok(uri) => uri,
+                    Err(e) => {
+                        log::warn!("Not opening {link}: {e}");
+                        continue;
+                    }
+                };
+                let router = RouterContext::get();
+                if matches!(router.current::<Route>(), Route::Order) {
+                    // The order screen opens the pending flow as it mounts: leave it first.
+                    let _ = router.replace(Route::Send);
+                    async_io::Timer::after(Duration::from_millis(50)).await;
+                }
+                pending_order.set(Some(flow_for(wallet.peek_cassis().as_ref(), uri)));
+                let _ = router.push(Route::Order);
+                #[cfg(not(target_os = "android"))]
+                Platform::get().focus_window(Platform::window_id());
+            }
+        });
 
         // The page keeps its place in the tree in both layouts: moving it would mount it anew
         // when the window crosses the breakpoint, and an open order would be lost.

@@ -158,3 +158,17 @@ pub extern "system" fn Java_dev_caskade_wallet_TextInputView_nativeOnDelete(
 ) {
     send_platform_events((0..count).map(|_| key_down(Key::Named(NamedKey::Backspace))));
 }
+
+/// Called by `MainActivity` with the `cop://` link it was opened with.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_caskade_wallet_MainActivity_nativeOnOpenLink(
+    mut unowned_env: EnvUnowned<'_>,
+    _this: JObject<'_>,
+    link: JString<'_>,
+) {
+    let outcome = unowned_env.with_env(|env| -> jni::errors::Result<()> {
+        crate::links::deliver(link.try_to_string(env)?);
+        Ok(())
+    });
+    outcome.resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}
