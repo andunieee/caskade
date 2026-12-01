@@ -1197,9 +1197,11 @@ impl Component for RouteChoice {
                     "Looking for routes…"
                 })
                 .into(),
-            ([], Some(error)) => label()
+            // Selectable, to copy the reason out.
+            ([], Some(error)) => SelectableText::new()
+                .width(Size::fill())
                 .color(colors.text_secondary)
-                .text(if self.retry {
+                .span(if self.retry {
                     format!("No other route: {error}")
                 } else {
                     format!("No route: {error}")

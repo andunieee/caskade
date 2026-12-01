@@ -78,15 +78,19 @@ class MainActivity : NativeActivity() {
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout()
             )
-            // The keyboard's inset can linger once it is gone, so only a visible one counts.
-            val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime())
-            val ime = if (keyboard) insets.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
+            // The keyboard is reported apart: it covers the dock instead of pushing it up. Its
+            // inset can linger once it is gone, so only a visible one counts.
+            val ime = if (insets.isVisible(WindowInsetsCompat.Type.ime())) {
+                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            } else {
+                0
+            }
             nativeSetInsets(
                 bars.left / density,
                 bars.top / density,
                 bars.right / density,
-                maxOf(bars.bottom, ime) / density,
-                keyboard,
+                bars.bottom / density,
+                ime / density,
             )
             insets
         }
@@ -124,7 +128,7 @@ class MainActivity : NativeActivity() {
         top: Float,
         right: Float,
         bottom: Float,
-        keyboard: Boolean,
+        keyboard: Float,
     )
 
     override fun onResume() {

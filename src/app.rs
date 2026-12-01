@@ -129,6 +129,7 @@ impl Component for Shell {
         crate::android::use_text_input();
         let width = Platform::get().current_window().root_size.read().width;
         let wide = width >= SIDEBAR_BREAKPOINT;
+        let pan = crate::insets::use_keyboard_pan(insets);
         let wallet = use_wallet();
         let order = use_open_order_provider();
         let route = use_route::<Route>();
@@ -169,6 +170,7 @@ impl Component for Shell {
         let content = rect()
             .width(if wide { Size::flex(1.) } else { Size::fill() })
             .height(if wide { Size::fill() } else { Size::flex(1.) })
+            .offset_y(-pan)
             // Each page comes in as it opens.
             .child(
                 Appear::new(Outlet::<Route>::new())
@@ -197,12 +199,7 @@ impl Component for Shell {
                 rect()
             })
             .child(content)
-            // Over the keyboard the tabs would only take room from the field being typed in.
-            .child(if wide || insets.keyboard {
-                rect()
-            } else {
-                bottom_nav(colors)
-            })
+            .child(if wide { rect() } else { bottom_nav(colors) })
     }
 }
 
