@@ -34,6 +34,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 # reqwest enables rustls' `ring` provider while rustls' defaults enable `aws-lc-rs`, so one of
 # them has to be installed at startup; see `ark::install_crypto_provider`.
 rustls = { version = "0.23", features = ["ring"] }
+# Already built, bundled, by ark-client for its contract store; it also keeps the VTXOs.
+rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1"
 futures = "0.3"
 bip39 = "2"

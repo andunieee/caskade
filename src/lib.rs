@@ -24,6 +24,7 @@ mod skin;
 mod state;
 mod storage;
 mod ui;
+mod vtxo_store;
 mod wallet;
 
 pub use app::app;

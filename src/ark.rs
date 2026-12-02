@@ -12,16 +12,16 @@ use std::{
 };
 
 use ark_client::{
-    Bip32KeyProvider, Blockchain, ContractStore, Error, GetVtxosRequestFilter, InMemorySwapStorage,
-    OfflineClient, OfflineClientConfig, SpendStatus, SqliteContractStore, TxStatus,
-    wallet::OnchainWallet,
+    AnnotatedVtxoList, Bip32KeyProvider, Blockchain, ContractManager, ContractStore, Error,
+    InMemorySwapStorage, OfflineClient, OfflineClientConfig, SpendStatus, SqliteContractStore,
+    TxStatus, wallet::OnchainWallet,
 };
 use ark_core::{
     ArkAddress, BoardingOutput as ArkBoardingOutput, DEFAULT_DERIVATION_PATH, ExplorerUtxo,
-    contract::{BoardingContract, ContractType, SpendPathKind},
+    contract::{BoardingContract, ContractState, ContractType, SpendPathKind},
     history,
     send::SendReceiver,
-    server::SubscriptionResponse,
+    server::{self, GetVtxosRequest, SubscriptionResponse, VirtualTxOutPoint},
 };
 use bip39::Mnemonic;
 use bitcoin::{
@@ -39,7 +39,12 @@ use bitcoin::{
 use futures::StreamExt;
 use rand::{SeedableRng, rngs::StdRng};
 
-use crate::{onchain::SingleKeyWallet, state::Network, storage};
+use crate::{
+    onchain::SingleKeyWallet,
+    state::Network,
+    storage,
+    vtxo_store::{SYNC_OVERLAP_MS, SYNC_SAFETY_LAG_MS, VtxoStore},
+};
 
 /// rustls cannot pick a process-level `CryptoProvider` automatically when more than one provider
 /// feature is enabled. That is the case here: reqwest turns on `ring` while rustls' default
@@ -134,6 +139,9 @@ struct Inner {
     onchain: Arc<SingleKeyWallet>,
     xpriv: Xpriv,
     network: bitcoin::Network,
+    vtxos: std::sync::Mutex<VtxoStore>,
+    /// Syncs run one at a time, so an older result never overwrites a newer one.
+    vtxo_sync: tokio::sync::Mutex<()>,
 }
 
 impl PartialEq for Backend {
@@ -147,12 +155,13 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
         let network = config.network.bitcoin();
         let xpriv = Xpriv::new_master(network, &mnemonic.to_seed("")).map_err(describe)?;
 
-        // The contract store sits next to the wallet's other files, under a directory named
-        // after a hash of the phrase so another wallet never opens it.
+        // The contract and VTXO stores sit next to the wallet's other files, under a directory
+        // named after a hash of the phrase so another wallet never opens them.
         let tag = bitcoin::hashes::sha256::Hash::hash(format!("caskade/ark/{mnemonic}").as_bytes());
         let tag = tag.to_string();
         let dir = storage::data_dir().join("ark").join(&tag[..16]);
         let contracts = SqliteContractStore::new(dir.join("contracts.sqlite")).map_err(describe)?;
+        let vtxos = VtxoStore::open(&dir.join("vtxos.sqlite")).map_err(describe)?;
         let restored = format!("ark/{}/contracts.restored", &tag[..16]);
         let stored = contracts.list();
         // The key provider's next index is memory-only: start past every index the store knows,
@@ -217,6 +226,8 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
             onchain,
             xpriv,
             network,
+            vtxos: std::sync::Mutex::new(vtxos),
+            vtxo_sync: tokio::sync::Mutex::new(()),
         };
         // Finish Arkade transactions that were interrupted, e.g. by the app being killed mid-send.
         inner.continue_pending_offchain_txs().await;
@@ -407,6 +418,38 @@ impl Snapshot {
     }
 }
 
+/// The offchain balance, counted as `ark_client::Client::offchain_balance` does but from the
+/// stored VTXOs.
+struct Balance {
+    pre_confirmed_sat: u64,
+    confirmed_sat: u64,
+    /// Recoverable VTXOs, and spendable ones under a server key that requires recovery.
+    recoverable_sat: u64,
+}
+
+impl Balance {
+    fn of(list: &AnnotatedVtxoList, info: &server::Info) -> Self {
+        let now = now();
+        let spendable: HashSet<OutPoint> = list
+            .spendable_offchain_at(info, now)
+            .map(|entry| entry.vtxo().outpoint)
+            .collect();
+        let sum = |entries: &mut dyn Iterator<Item = &ark_client::AnnotatedVtxo>| -> u64 {
+            entries.map(|entry| entry.vtxo().amount.to_sat()).sum()
+        };
+        Balance {
+            pre_confirmed_sat: sum(&mut list
+                .pre_confirmed()
+                .filter(|e| spendable.contains(&e.vtxo().outpoint))),
+            confirmed_sat: sum(&mut list
+                .confirmed()
+                .filter(|e| spendable.contains(&e.vtxo().outpoint))),
+            recoverable_sat: sum(&mut list.recoverable())
+                + sum(&mut list.pending_recovery_due_to_signer_at(info, now)),
+        }
+    }
+}
+
 /// Progress of one branch of a unilateral exit, from the commitment output down to a VTXO.
 #[derive(Clone, PartialEq)]
 pub struct ExitBranch {
@@ -518,17 +561,15 @@ impl Backend {
             let info = client.server_info().await.map_err(describe)?;
             let boarding_delay = Delay::from_sequence(info.boarding_exit_delay);
 
-            let (onchain_sat, balance, vtxo_list, all_vtxos, boarding, history) = tokio::join!(
+            let (onchain_sat, vtxo_list, boarding, history) = tokio::join!(
                 onchain,
-                client.offchain_balance(),
-                client.list_vtxos_filtered(GetVtxosRequestFilter::Renewable),
-                client.list_vtxos(),
+                inner.vtxos(&info),
                 inner.boarding_outputs(boarding_delay),
                 client.transaction_history(),
             );
-            let balance = balance.map_err(describe)?;
-            let vtxo_list = vtxo_list.map_err(describe)?;
+            let vtxo_list = vtxo_list?;
             let boarding = boarding?;
+            let balance = Balance::of(&vtxo_list, &info);
 
             let mut vtxos = Vec::new();
             for (list, status) in [
@@ -553,14 +594,7 @@ impl Backend {
                     .then(b.amount_sat.cmp(&a.amount_sat))
             });
 
-            // A failure here only hides exit progress, the rest of the wallet stays usable.
-            let exits = match all_vtxos {
-                Ok(list) => inner.exit_outputs(&list).await,
-                Err(e) => {
-                    log::warn!("could not list VTXOs for exits: {e}");
-                    Vec::new()
-                }
-            };
+            let exits = inner.exit_outputs(&vtxo_list).await;
 
             let history = history
                 .map_err(describe)?
@@ -585,10 +619,9 @@ impl Backend {
                 .sum();
 
             Ok(Snapshot {
-                pre_confirmed_sat: balance.pre_confirmed().to_sat(),
-                confirmed_sat: balance.confirmed().to_sat(),
-                recoverable_sat: balance.recoverable().to_sat()
-                    + balance.pending_recovery().to_sat(),
+                pre_confirmed_sat: balance.pre_confirmed_sat,
+                confirmed_sat: balance.confirmed_sat,
+                recoverable_sat: balance.recoverable_sat,
                 boarding_sat,
                 claimable_sat,
                 onchain_sat,
@@ -912,6 +945,138 @@ impl Inner {
         }
     }
 
+    /// Every VTXO the wallet ever held, spent ones included: the stored ones, brought up to date
+    /// with the indexer first. Covers the scripts `ark_client::Client::list_vtxos` does.
+    async fn vtxos(&self, info: &server::Info) -> Result<AnnotatedVtxoList, String> {
+        let delays = ark_core::candidate_exit_delays(info.unilateral_exit_delay, info.network)
+            .map_err(describe)?;
+        let secp = Secp256k1::new();
+        let mut manager =
+            ContractManager::in_memory_with_builtins(self.network).map_err(describe)?;
+        let mut addresses = Vec::new();
+        for contract in self.client.list_contracts().await.map_err(describe)? {
+            let stored = &contract.contract;
+            if stored.state != ContractState::Active {
+                continue;
+            }
+            let address = if stored.contract_type == ContractType::default_vtxo()
+                || stored.contract_type == ContractType::delegate_vtxo()
+            {
+                contract
+                    .address
+                    .as_deref()
+                    .and_then(|a| ArkAddress::decode(a).ok())
+            } else if stored.contract_type == ContractType::boarding() {
+                // A boarding script is also a VTXO script when its delay is an exit delay.
+                serde_json::from_value::<BoardingContract>(stored.data.clone())
+                    .ok()
+                    .filter(|b| delays.contains(&b.exit_delay))
+                    .and_then(|b| {
+                        ark_core::Vtxo::new_default(
+                            &secp,
+                            b.server,
+                            b.owner,
+                            b.exit_delay,
+                            info.network,
+                        )
+                        .ok()
+                    })
+                    .map(|vtxo| vtxo.to_ark_address())
+            } else {
+                None
+            };
+            let Some(address) = address else {
+                continue;
+            };
+            match manager.insert_stored(contract.contract) {
+                Ok(()) => addresses.push(address),
+                Err(e) => log::warn!("skipping contract {address}: {e}"),
+            }
+        }
+
+        self.sync_vtxos(&addresses).await?;
+
+        let scripts = addresses
+            .iter()
+            .map(ArkAddress::to_p2tr_script_pubkey)
+            .collect();
+        let stored = self.vtxo_store().load(&scripts)?;
+        let annotated = manager.annotate_vtxos(stored).map_err(describe)?;
+        Ok(AnnotatedVtxoList::new(info.dust, annotated))
+    }
+
+    fn vtxo_store(&self) -> std::sync::MutexGuard<'_, VtxoStore> {
+        self.vtxos.lock().expect("VTXO store lock poisoned")
+    }
+
+    /// Saves what changed on the indexer for `addresses` since the last sync. Addresses never
+    /// synced before are fetched in full.
+    async fn sync_vtxos(&self, addresses: &[ArkAddress]) -> Result<(), String> {
+        let _guard = self.vtxo_sync.lock().await;
+        let (cursor, synced) = {
+            let store = self.vtxo_store();
+            (store.cursor()?, store.synced_scripts()?)
+        };
+        let (known, new): (Vec<ArkAddress>, Vec<ArkAddress>) =
+            addresses.iter().partition(|address| {
+                cursor.is_some() && synced.contains(&address.to_p2tr_script_pubkey())
+            });
+
+        let started = jiff::Timestamp::now().as_millisecond();
+        let mut fetched = Vec::new();
+        if let (Some(cursor), false) = (cursor, known.is_empty()) {
+            let after = cursor.saturating_sub(SYNC_OVERLAP_MS).max(0) as u64;
+            let request = GetVtxosRequest::new_for_addresses(known.into_iter()).with_after(after);
+            fetched.extend(self.fetch_vtxos(request).await?);
+        }
+        if !new.is_empty() {
+            let request = GetVtxosRequest::new_for_addresses(new.into_iter());
+            fetched.extend(self.fetch_vtxos(request).await?);
+        }
+
+        let scripts: Vec<ScriptBuf> = addresses
+            .iter()
+            .map(ArkAddress::to_p2tr_script_pubkey)
+            .collect();
+        self.vtxo_store()
+            .save(&fetched, &scripts, started - SYNC_SAFETY_LAG_MS)
+    }
+
+    /// Every page of the indexer's answer to `request`.
+    async fn fetch_vtxos(
+        &self,
+        request: GetVtxosRequest,
+    ) -> Result<Vec<VirtualTxOutPoint>, String> {
+        const PAGE_SIZE: i32 = 100;
+        let mut vtxos = Vec::new();
+        let mut index = 0;
+        loop {
+            let response = tokio::time::timeout(
+                Duration::from_secs(30),
+                self.client
+                    .network_client()
+                    .list_vtxos(request.clone().with_page(PAGE_SIZE, index)),
+            )
+            .await
+            .map_err(|_| "Fetching VTXOs timed out".to_string())?
+            .map_err(describe)?;
+            vtxos.extend(response.vtxos);
+            match response.page {
+                Some(page) if page.current < page.total => {
+                    // A page that does not advance would loop forever, or truncate the sync.
+                    if page.next <= page.current {
+                        return Err(format!(
+                            "The server returned a VTXO page that does not advance ({} of {})",
+                            page.current, page.total
+                        ));
+                    }
+                    index = page.next;
+                }
+                _ => return Ok(vtxos),
+            }
+        }
+    }
+
     /// Follows the operator's events for the wallet's scripts until the stream fails. On a
     /// `reconnecting` call, it first finishes the Arkade transactions the outage may have
     /// interrupted.
@@ -1145,7 +1310,8 @@ impl Inner {
             }
         }
 
-        let list = self.client.list_vtxos().await.map_err(describe)?;
+        let info = self.client.server_info().await.map_err(describe)?;
+        let list = self.vtxos(&info).await?;
         for entry in list
             .all()
             .filter(|e| e.vtxo().is_unrolled && !e.vtxo().is_spent)

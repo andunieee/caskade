@@ -1433,6 +1433,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rfd",
  "rqrr",
+ "rusqlite",
  "rustls",
  "serde",
  "serde_json",
