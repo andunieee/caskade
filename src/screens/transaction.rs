@@ -63,7 +63,9 @@ impl Component for TransactionScreen {
         };
 
         let incoming = tx.amount_sat > 0;
-        let pending = tx.pending
+        // A pre-confirmed Ark payment is already spendable, so it is not shown as pending.
+        let pre_confirmed = tx.pending && tx.kind == TxKind::Ark;
+        let pending = (tx.pending && !pre_confirmed)
             || tx
                 .cassis
                 .as_ref()
@@ -122,7 +124,7 @@ impl Component for TransactionScreen {
                 }
             }
             (Some(c), _, _) if !c.refund && c.status == PaymentStatus::Failed => "Failed",
-            (_, TxKind::Ark, true) => "Pre-confirmed, settles in the next batch",
+            (_, TxKind::Ark, true) => "Pre-confirmed",
             (_, TxKind::Ark, false) => "Settled",
             (_, _, true) => "Waiting for an onchain confirmation",
             (_, _, false) => "Confirmed",
@@ -196,17 +198,20 @@ impl Component for TransactionScreen {
                 };
                 Some(status_hero(lucide::clock(), ACCENT, status, Some(detail)))
             }
+            _ if pre_confirmed => Some(status_hero(
+                lucide::circle_check(),
+                POSITIVE,
+                "Ready to spend",
+                Some(
+                    "It settles into an Arkade batch when your wallet renews its coins, well before they expire. Nothing to do in the meantime."
+                        .to_string(),
+                ),
+            )),
             _ if pending => Some(status_hero(
                 lucide::clock(),
                 ACCENT,
                 "Pending",
-                Some(
-                    match tx.kind {
-                        TxKind::Ark => "Pre-confirmed, settles in the next Arkade batch.",
-                        _ => "Waiting for an onchain confirmation.",
-                    }
-                    .to_string(),
-                ),
+                Some("Waiting for an onchain confirmation.".to_string()),
             )),
             _ => None,
         };

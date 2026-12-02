@@ -625,7 +625,8 @@ impl Component for TransactionRow {
             .cassis
             .as_ref()
             .is_some_and(|c| !c.refund && c.status == PaymentStatus::Failed);
-        let pending = tx.pending
+        // A pre-confirmed Ark payment is already spendable, so it is not shown as pending.
+        let pending = (tx.pending && tx.kind != TxKind::Ark)
             || tx
                 .cassis
                 .as_ref()
