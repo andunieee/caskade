@@ -397,6 +397,7 @@ impl HtlcFunder for ArkHtlcs {
             )])
             .await
             .map_err(|e| failed(format!("lock: {e}")))?;
+        self.backend.record_sent(txid);
         log::info!(
             "locked {amount_sat} sats for Cassis payment {} until {}: {txid}",
             request.payment_hash,

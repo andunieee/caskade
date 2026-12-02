@@ -243,8 +243,29 @@ impl Wallet {
         Some(id)
     }
 
+    /// Fetches a fresh snapshot, keeping the old one on failure, then looks for boarding deposits
+    /// in the background and shows what that finds.
+    pub async fn refresh(self) {
+        self.update().await;
+        let Some(backend) = self.model.peek_state().backend.clone() else {
+            return;
+        };
+        spawn_in_scope(
+            async move {
+                match backend.scan_boarding().await {
+                    Ok(true) if self.model.peek_state().backend.as_ref() == Some(&backend) => {
+                        self.update().await
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("boarding scan failed: {e}"),
+                }
+            },
+            self.scope,
+        );
+    }
+
     /// Fetches a fresh snapshot, keeping the old one on failure.
-    pub async fn refresh(mut self) {
+    async fn update(mut self) {
         let Some(backend) = self.model.peek_state().backend.clone() else {
             return;
         };

@@ -142,6 +142,21 @@ struct Inner {
     vtxos: std::sync::Mutex<VtxoStore>,
     /// Syncs run one at a time, so an older result never overwrites a newer one.
     vtxo_sync: tokio::sync::Mutex<()>,
+    /// The last look at the boarding addresses. It takes a request per address, so it runs apart
+    /// from the snapshot, which shows no boarding outputs until the first one finishes.
+    boarding: std::sync::Mutex<Option<BoardingScan>>,
+    boarding_scan: tokio::sync::Mutex<()>,
+}
+
+/// What the boarding addresses hold, from the explorer.
+#[derive(Clone, Default)]
+struct BoardingScan {
+    outputs: Vec<BoardingOutput>,
+    /// Every deposit to a boarding address, spent or not.
+    deposits: Vec<history::Transaction>,
+    /// Commitment transactions that spent a boarding output: the VTXOs they made are deposits,
+    /// not payments.
+    commitments: Vec<Txid>,
 }
 
 impl PartialEq for Backend {
@@ -228,6 +243,8 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
             network,
             vtxos: std::sync::Mutex::new(vtxos),
             vtxo_sync: tokio::sync::Mutex::new(()),
+            boarding: std::sync::Mutex::new(None),
+            boarding_scan: tokio::sync::Mutex::new(()),
         };
         // Finish Arkade transactions that were interrupted, e.g. by the app being killed mid-send.
         inner.continue_pending_offchain_txs().await;
@@ -516,6 +533,11 @@ impl Backend {
     }
 
     /// The SDK client. Only for code already running on the runtime.
+    /// See [`Inner::record_sent`], for payments made with [`Self::client`] directly.
+    pub(crate) fn record_sent(&self, txid: Txid) {
+        self.0.record_sent(txid);
+    }
+
     pub(crate) fn client(&self) -> &ArkClient {
         &self.0.client
     }
@@ -535,6 +557,14 @@ impl Backend {
         let secret = bitcoin::secp256k1::SecretKey::from_slice(digest.as_byte_array())
             .expect("a hash is a valid key, but for a chance of 2^-128");
         Keypair::from_secret_key(&Secp256k1::new(), &secret)
+    }
+
+    /// Looks at the boarding addresses for deposits. It is slow, a request per address, so it
+    /// runs apart from [`Self::snapshot`], which uses the last result. Returns whether it ran:
+    /// false when another scan was in progress.
+    pub async fn scan_boarding(&self) -> Result<bool, String> {
+        let inner = self.inner();
+        on_runtime(async move { inner.scan_boarding().await }).await
     }
 
     /// Fetches everything the UI shows.
@@ -561,14 +591,15 @@ impl Backend {
             let info = client.server_info().await.map_err(describe)?;
             let boarding_delay = Delay::from_sequence(info.boarding_exit_delay);
 
-            let (onchain_sat, vtxo_list, boarding, history) = tokio::join!(
-                onchain,
-                inner.vtxos(&info),
-                inner.boarding_outputs(boarding_delay),
-                client.transaction_history(),
-            );
+            let (onchain_sat, vtxo_list) = tokio::join!(onchain, inner.vtxos(&info));
             let vtxo_list = vtxo_list?;
-            let boarding = boarding?;
+            let scan = inner
+                .boarding
+                .lock()
+                .expect("boarding scan lock poisoned")
+                .clone()
+                .unwrap_or_default();
+            let boarding = scan.outputs.clone();
             let balance = Balance::of(&vtxo_list, &info);
 
             let mut vtxos = Vec::new();
@@ -596,8 +627,9 @@ impl Backend {
 
             let exits = inner.exit_outputs(&vtxo_list).await;
 
-            let history = history
-                .map_err(describe)?
+            let history = inner
+                .history(&vtxo_list, &scan)
+                .await?
                 .into_iter()
                 .map(history_entry)
                 .collect::<Vec<_>>();
@@ -655,6 +687,7 @@ impl Backend {
                 .client
                 .send(vec![receiver])
                 .await
+                .inspect(|txid| inner.record_sent(*txid))
                 .map(|txid| txid.to_string())
                 .map_err(describe)
         })
@@ -1005,6 +1038,15 @@ impl Inner {
         Ok(AnnotatedVtxoList::new(info.dust, annotated))
     }
 
+    /// Remembers when this wallet sent `txid`, so a payment without change needs no lookup to
+    /// show its time.
+    fn record_sent(&self, txid: Txid) {
+        let now = jiff::Timestamp::now().as_second();
+        if let Err(e) = self.vtxo_store().save_tx_times(&[(txid, now)]) {
+            log::warn!("could not record the time of {txid}: {e}");
+        }
+    }
+
     fn vtxo_store(&self) -> std::sync::MutexGuard<'_, VtxoStore> {
         self.vtxos.lock().expect("VTXO store lock poisoned")
     }
@@ -1150,9 +1192,17 @@ impl Inner {
         }
     }
 
-    /// Unspent outputs on every known boarding address, with their batch eligibility.
-    async fn boarding_outputs(&self, delay: Option<Delay>) -> Result<Vec<BoardingOutput>, String> {
-        let mut boarding = Vec::new();
+    /// Looks at every known boarding address, one after another, and keeps what it finds for
+    /// the next snapshots. Returns false when another scan was already running.
+    async fn scan_boarding(&self) -> Result<bool, String> {
+        let Ok(_guard) = self.boarding_scan.try_lock() else {
+            return Ok(false);
+        };
+        let info = self.client.server_info().await.map_err(describe)?;
+        let delay = Delay::from_sequence(info.boarding_exit_delay);
+        let height = self.esplora.client.get_height().await.map_err(describe)?;
+
+        let mut scan = BoardingScan::default();
         let mut seen = HashSet::new();
         for address in self
             .client
@@ -1162,11 +1212,20 @@ impl Inner {
         {
             let outputs = self
                 .esplora
-                .find_outpoints(&address)
+                .outputs_at(&address, height)
                 .await
                 .map_err(describe)?;
-            for utxo in outputs.into_iter().filter(|u| !u.is_spent) {
+            for (utxo, spent_by) in outputs {
                 if !seen.insert(utxo.outpoint) {
+                    continue;
+                }
+                scan.deposits.push(history::Transaction::Boarding {
+                    txid: utxo.outpoint.txid,
+                    amount: utxo.amount,
+                    confirmed_at: utxo.confirmation_blocktime.map(|t| t as i64),
+                });
+                if let Some(txid) = spent_by {
+                    scan.commitments.push(txid);
                     continue;
                 }
                 let (status, deadline) = match (utxo.confirmation_blocktime, delay) {
@@ -1182,7 +1241,7 @@ impl Inner {
                     }
                     (Some(_), None) => (BoardingStatus::Settleable, None),
                 };
-                boarding.push(BoardingOutput {
+                scan.outputs.push(BoardingOutput {
                     outpoint: utxo.outpoint.to_string(),
                     address: address.to_string(),
                     amount_sat: utxo.amount.to_sat(),
@@ -1192,8 +1251,137 @@ impl Inner {
                 });
             }
         }
-        boarding.sort_by_key(|b| std::cmp::Reverse(b.amount_sat));
-        Ok(boarding)
+        scan.outputs
+            .sort_by_key(|b| std::cmp::Reverse(b.amount_sat));
+        *self.boarding.lock().expect("boarding scan lock poisoned") = Some(scan);
+        Ok(true)
+    }
+
+    /// The wallet's history, from the stored VTXOs and the last boarding scan. This follows
+    /// `ark_client::Client::transaction_history`, which fetches every VTXO again instead.
+    ///
+    /// The VTXOs date every transaction but two kinds: a payment that left no change, and an
+    /// offboard's confirmation. Their times are stored, recorded when this wallet sends or else
+    /// looked up once. If a lookup fails, a payment is dated just after its newest input, as the
+    /// TypeScript SDK does, and an offboard shows as unconfirmed.
+    async fn history(
+        &self,
+        list: &AnnotatedVtxoList,
+        scan: &BoardingScan,
+    ) -> Result<Vec<history::Transaction>, String> {
+        let spent: Vec<VirtualTxOutPoint> = list.spent().map(|e| e.vtxo().clone()).collect();
+        let unspent: Vec<VirtualTxOutPoint> =
+            list.all_unspent().map(|e| e.vtxo().clone()).collect();
+        let incoming = history::generate_incoming_vtxo_transaction_history(
+            &spent,
+            &unspent,
+            &scan.commitments,
+        )
+        .map_err(describe)?;
+
+        let mut times = self.vtxo_store().tx_times()?;
+        let mut outgoing = Vec::new();
+        let mut payments = Vec::new();
+        let mut offboards = Vec::new();
+        for tx in history::generate_outgoing_vtxo_transaction_history(&spent, &unspent)
+            .map_err(describe)?
+        {
+            match tx {
+                history::OutgoingTransaction::Complete(tx) => outgoing.push(tx),
+                history::OutgoingTransaction::Incomplete(tx) => payments.push(tx),
+                history::OutgoingTransaction::IncompleteOffboard(tx) => offboards.push(tx),
+            }
+        }
+
+        // The payee's VTXO carries the payment's time.
+        let unknown: Vec<OutPoint> = payments
+            .iter()
+            .map(|t| t.first_outpoint())
+            .filter(|o| !times.contains_key(&o.txid))
+            .collect();
+        let mut found = Vec::new();
+        if !unknown.is_empty() {
+            match self
+                .fetch_vtxos(GetVtxosRequest::new_for_outpoints(&unknown))
+                .await
+            {
+                Ok(vtxos) => found.extend(
+                    vtxos
+                        .into_iter()
+                        .filter(|v| unknown.contains(&v.outpoint))
+                        .map(|v| (v.outpoint.txid, v.created_at)),
+                ),
+                Err(e) => log::warn!("could not date {} payments: {e}", unknown.len()),
+            }
+        }
+        // Offboards are dated by their commitment's confirmation, saved once it has one.
+        let unknown: Vec<Txid> = offboards
+            .iter()
+            .map(|t| t.commitment_txid())
+            .filter(|txid| !times.contains_key(txid))
+            .collect();
+        let statuses = futures::future::join_all(
+            unknown
+                .iter()
+                .map(|txid| async move { self.esplora.get_tx_status(txid).await }),
+        )
+        .await;
+        for (txid, status) in unknown.into_iter().zip(statuses) {
+            match status {
+                Ok(TxStatus {
+                    confirmed_at: Some(time),
+                }) => found.push((txid, time)),
+                Ok(_) => {}
+                Err(e) => log::warn!("could not check offboard {txid}: {e}"),
+            }
+        }
+        if !found.is_empty() {
+            self.vtxo_store().save_tx_times(&found)?;
+            times.extend(found);
+        }
+
+        for tx in payments {
+            let outpoint = tx.first_outpoint();
+            let created_at = match times.get(&outpoint.txid) {
+                Some(time) => *time,
+                None => {
+                    spent
+                        .iter()
+                        .filter(|v| v.ark_txid == Some(outpoint.txid))
+                        .map(|v| v.created_at)
+                        .max()
+                        .unwrap_or_default()
+                        + 1
+                }
+            };
+            // An Ark transaction's outputs are pre-confirmed: only the time is needed.
+            let payee = VirtualTxOutPoint {
+                outpoint,
+                created_at,
+                expires_at: 0,
+                amount: Amount::ZERO,
+                script: ScriptBuf::new(),
+                is_preconfirmed: true,
+                is_swept: false,
+                is_unrolled: false,
+                is_spent: false,
+                spent_by: None,
+                commitment_txids: Vec::new(),
+                settled_by: None,
+                ark_txid: None,
+                assets: Vec::new(),
+                depth: 0,
+            };
+            outgoing.push(tx.finish(&payee).map_err(describe)?);
+        }
+        for tx in offboards {
+            let confirmed_at = times.get(&tx.commitment_txid()).copied();
+            outgoing.push(tx.finish(confirmed_at));
+        }
+
+        let mut txs = [scan.deposits.clone(), incoming, outgoing].concat();
+        history::sort_transactions_by_created_at(&mut txs);
+        Ok(txs)
     }
 
     /// VTXOs that were unrolled onchain and are not claimed yet.
@@ -1666,10 +1854,14 @@ impl Esplora {
     }
 }
 
-impl Blockchain for Esplora {
-    async fn find_outpoints(&self, address: &Address) -> Result<Vec<ExplorerUtxo>, Error> {
-        let height = self.client.get_height().await.map_err(Error::consumer)?;
-
+impl Esplora {
+    /// The outputs ever paid to `address`, each with the transaction that spent it, if any.
+    /// Confirmations are counted from `height`.
+    async fn outputs_at(
+        &self,
+        address: &Address,
+        height: u32,
+    ) -> Result<Vec<(ExplorerUtxo, Option<Txid>)>, Error> {
         let script_pubkey = address.script_pubkey();
         let txs = self
             .client
@@ -1677,7 +1869,7 @@ impl Blockchain for Esplora {
             .await
             .map_err(Error::consumer)?;
 
-        let spent: HashSet<OutPoint> = txs
+        let spent: HashMap<OutPoint, Txid> = txs
             .iter()
             .flat_map(|tx| {
                 tx.vin
@@ -1688,9 +1880,12 @@ impl Blockchain for Esplora {
                             .as_ref()
                             .is_some_and(|prevout| prevout.scriptpubkey == script_pubkey)
                     })
-                    .map(|input| OutPoint {
-                        txid: input.txid,
-                        vout: input.vout,
+                    .map(|input| {
+                        let outpoint = OutPoint {
+                            txid: input.txid,
+                            vout: input.vout,
+                        };
+                        (outpoint, tx.txid)
                     })
             })
             .collect();
@@ -1715,17 +1910,27 @@ impl Blockchain for Esplora {
                             txid: tx.txid,
                             vout: vout as u32,
                         };
-                        ExplorerUtxo {
+                        let spent_by = spent.get(&outpoint).copied();
+                        let utxo = ExplorerUtxo {
                             outpoint,
                             amount: Amount::from_sat(out.value),
                             confirmation_blocktime: block_time,
                             confirmations,
-                            is_spent: spent.contains(&outpoint),
-                        }
+                            is_spent: spent_by.is_some(),
+                        };
+                        (utxo, spent_by)
                     })
                     .collect::<Vec<_>>()
             })
             .collect())
+    }
+}
+
+impl Blockchain for Esplora {
+    async fn find_outpoints(&self, address: &Address) -> Result<Vec<ExplorerUtxo>, Error> {
+        let height = self.client.get_height().await.map_err(Error::consumer)?;
+        let outputs = self.outputs_at(address, height).await?;
+        Ok(outputs.into_iter().map(|(utxo, _)| utxo).collect())
     }
 
     async fn find_tx(&self, txid: &Txid) -> Result<Option<Transaction>, Error> {
@@ -1865,6 +2070,8 @@ mod tests {
             )
             .await
             .expect("connect");
+            backend.snapshot().await.expect("snapshot");
+            assert!(backend.scan_boarding().await.expect("boarding scan"));
             let snapshot = backend.snapshot().await.expect("snapshot");
 
             // The claim path reads boarding contracts back from the SDK's contract store.

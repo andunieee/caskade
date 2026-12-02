@@ -6,7 +6,11 @@
 //! so updates the indexer records late are not missed. A script the store has never synced is
 //! fetched in full.
 
-use std::{collections::HashSet, path::Path, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    str::FromStr,
+};
 
 use ark_core::server::{Asset, VirtualTxOutPoint};
 use bitcoin::{Amount, OutPoint, ScriptBuf, Txid};
@@ -53,6 +57,10 @@ impl VtxoStore {
                 CREATE TABLE IF NOT EXISTS sync_state (
                     id INTEGER PRIMARY KEY CHECK (id = 0),
                     cursor_ms INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS tx_times (
+                    txid TEXT PRIMARY KEY,
+                    time INTEGER NOT NULL
                 );",
             )
             .map_err(|e| e.to_string())?;
@@ -149,6 +157,43 @@ impl VtxoStore {
                 [cursor_ms],
             )
             .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    /// When transactions the VTXOs alone cannot date happened, in seconds: payments that left
+    /// no change, and the confirmation of offboards.
+    pub fn tx_times(&self) -> Result<HashMap<Txid, i64>, String> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT txid, time FROM tx_times")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut times = HashMap::new();
+        for row in rows {
+            let (txid, time) = row.map_err(|e| e.to_string())?;
+            times.insert(Txid::from_str(&txid).map_err(|e| e.to_string())?, time);
+        }
+        Ok(times)
+    }
+
+    /// Saves transaction times. A time already known is kept: the first one recorded, at send
+    /// time, is the most precise.
+    pub fn save_tx_times(&mut self, times: &[(Txid, i64)]) -> Result<(), String> {
+        let tx = self.connection.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut insert = tx
+                .prepare("INSERT OR IGNORE INTO tx_times (txid, time) VALUES (?1, ?2)")
+                .map_err(|e| e.to_string())?;
+            for (txid, time) in times {
+                insert
+                    .execute(params![txid.to_string(), time])
+                    .map_err(|e| e.to_string())?;
+            }
         }
         tx.commit().map_err(|e| e.to_string())
     }
@@ -309,6 +354,12 @@ mod tests {
         assert_eq!(loaded, vec![vtxo(0, &mine, true)]);
         assert_eq!(store.cursor().unwrap(), Some(50));
         assert_eq!(store.synced_scripts().unwrap(), HashSet::from([mine]));
+
+        // The first time recorded for a transaction stays.
+        let txid = Txid::from_str(&"cd".repeat(32)).unwrap();
+        store.save_tx_times(&[(txid, 100)]).unwrap();
+        store.save_tx_times(&[(txid, 200)]).unwrap();
+        assert_eq!(store.tx_times().unwrap(), HashMap::from([(txid, 100)]));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
