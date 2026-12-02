@@ -1,5 +1,6 @@
-//! The wallet's own payment portal: a Cassis Order Protocol server on its own iroh endpoint, served
-//! while the app runs, that payers reach through the `cop://` links the receive screen shows.
+//! The wallet's own payment portal: a Cassis Order Protocol server on the node's receiver endpoint,
+//! served while the app runs, that payers reach through the `cop://` links the receive screen
+//! shows.
 //!
 //! A link says all there is to know of what it asks for, in its parameters, so a printed one keeps
 //! working:
@@ -39,8 +40,8 @@ use hypereffect::{
     vtree::{self, button, column, image, input, notice, row, text},
 };
 use iroh::{
-    Endpoint, SecretKey,
-    endpoint::{RecvStream, SendStream, presets},
+    Endpoint,
+    endpoint::{Connection, RecvStream, SendStream},
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -158,7 +159,6 @@ struct Session {
 /// The portal of one recovery phrase: it outlives reconnections to the Ark server, and issues its
 /// invoices from whichever wallet is current.
 pub(super) struct Portal {
-    secret: [u8; 32],
     endpoint: tokio::sync::OnceCell<Endpoint>,
     wallet: Mutex<Weak<Inner>>,
     sessions: Mutex<HashMap<String, Session>>,
@@ -169,9 +169,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Portal {
-    pub(super) fn new(secret: [u8; 32]) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            secret,
             endpoint: tokio::sync::OnceCell::new(),
             wallet: Mutex::new(Weak::new()),
             sessions: Mutex::default(),
@@ -190,52 +189,46 @@ impl Portal {
             .ok_or_else(|| "this wallet is not on Cassis right now".to_string())
     }
 
-    /// The portal's endpoint, bound and served the first time it is asked for. Runs on the Ark
-    /// runtime.
+    /// The portal's endpoint, the node's receiver endpoint, served the first time it is asked
+    /// for. Runs on the Ark runtime.
     pub(super) async fn endpoint(self: &std::sync::Arc<Self>) -> Result<&Endpoint, String> {
         self.endpoint
             .get_or_try_init(|| async {
-                let endpoint = Endpoint::builder(presets::N0)
-                    .secret_key(SecretKey::from(self.secret))
-                    .alpns(vec![ALPN.to_vec()])
-                    .bind()
-                    .await
-                    .map_err(|e| format!("bind the portal's endpoint: {e}"))?;
+                let wallet = self.wallet()?;
+                let transport = wallet.0.node.transport();
+                let portal = self.clone();
+                transport.accept(
+                    ALPN,
+                    std::sync::Arc::new(move |connection| {
+                        tokio::spawn(portal.clone().serve(connection));
+                    }),
+                );
+                let endpoint = transport.endpoint().clone();
                 // Long enough to learn the relay the links name.
                 let _ = tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await;
-                tokio::spawn(self.clone().serve(endpoint.clone()));
                 Ok(endpoint)
             })
             .await
     }
 
-    async fn serve(self: std::sync::Arc<Self>, endpoint: Endpoint) {
-        while let Some(incoming) = endpoint.accept().await {
-            let portal = self.clone();
-            tokio::spawn(async move {
-                let connection = match incoming.await {
-                    Ok(connection) => connection,
-                    Err(error) => return log::warn!("portal connection failed: {error}"),
-                };
-                let Ok((send, recv)) = connection.accept_bi().await else {
-                    return;
-                };
-                let mut flow = Flow {
-                    portal,
-                    send,
-                    session: String::new(),
-                    page: None,
-                    watcher: None,
-                };
-                if let Err(error) = flow.run(recv).await {
-                    log::warn!("portal flow ended: {error}");
-                }
-                // Let the last lines (a `close`, say) reach the payer before hanging up.
-                let _ = flow.send.finish();
-                let _ = tokio::time::timeout(Duration::from_secs(5), connection.closed()).await;
-                connection.close(0u32.into(), b"done");
-            });
+    async fn serve(self: std::sync::Arc<Self>, connection: Connection) {
+        let Ok((send, recv)) = connection.accept_bi().await else {
+            return;
+        };
+        let mut flow = Flow {
+            portal: self,
+            send,
+            session: String::new(),
+            page: None,
+            watcher: None,
+        };
+        if let Err(error) = flow.run(recv).await {
+            log::warn!("portal flow ended: {error}");
         }
+        // Let the last lines (a `close`, say) reach the payer before hanging up.
+        let _ = flow.send.finish();
+        let _ = tokio::time::timeout(Duration::from_secs(5), connection.closed()).await;
+        connection.close(0u32.into(), b"done");
     }
 
     /// A link to the portal asking for `terms`.
@@ -919,7 +912,7 @@ mod tests {
 
     #[test]
     fn forgets_the_oldest_flow() {
-        let portal = Portal::new([1; 32]);
+        let portal = Portal::new();
         for i in 0..MAX_SESSIONS {
             portal.keep(&i.to_string(), |s| s.at = i as u64);
         }

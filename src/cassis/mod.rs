@@ -118,7 +118,7 @@ async fn node_for(mnemonic: &Mnemonic) -> Result<Home, String> {
         return Ok(found.clone());
     }
     let keys = NodeKeys::from_mnemonic(&words).map_err(|e| format!("Cassis keys: {e}"))?;
-    let portal = Arc::new(Portal::new(keys.order_endpoint_secret()));
+    let portal = Arc::new(Portal::new());
     let dir = format!("cassis/{tag}");
     let db = cassis_wallet::open_db(&crate::storage::data_dir().join(&dir))?;
     let node = Node::start(
@@ -415,6 +415,19 @@ impl Cassis {
     /// The wallet's identity on Cassis: the iroh key payers reach it by.
     pub fn node_id(&self) -> String {
         self.0.node.iroh_peer_id()
+    }
+
+    /// The endpoint order flows to `server` (an iroh id) go out from: the one the node talks to
+    /// it from, with the key it derives for that server. Runs on the Ark runtime.
+    pub fn peer_endpoint(&self, server: &str) -> freya_cop::EndpointFuture {
+        let node = self.0.node.clone();
+        let server = server.to_string();
+        Box::pin(async move {
+            let peer = server
+                .parse::<iroh::PublicKey>()
+                .map_err(|e| format!("endpoint id: {e}"))?;
+            Ok(node.peer_endpoint(&peer).await?.endpoint().clone())
+        })
     }
 
     pub fn network(&self) -> &NetworkId {

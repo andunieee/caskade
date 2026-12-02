@@ -1445,7 +1445,7 @@ dependencies = [
 [[package]]
 name = "cassis-arkade"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?tag=v0.7.0#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "ark-bdk-wallet",
  "ark-client",
@@ -1466,7 +1466,7 @@ dependencies = [
 [[package]]
 name = "cassis-core"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?tag=v0.7.0#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1496,7 +1496,7 @@ dependencies = [
 [[package]]
 name = "cassis-networks"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?tag=v0.7.0#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "cassis-arkade",
  "cassis-core",
@@ -1506,7 +1506,7 @@ dependencies = [
 [[package]]
 name = "cassis-wallet"
 version = "0.0.0"
-source = "git+https://github.com/andunieee/cassis?tag=v0.7.0#76143504e95554287e9e01fb2094d13b896a1f3c"
+source = "git+https://github.com/andunieee/cassis?rev=6ceb805597c0b7fa7c364c4bed516cd97a8eb130#6ceb805597c0b7fa7c364c4bed516cd97a8eb130"
 dependencies = [
  "async-trait",
  "cassis-core",
@@ -2904,8 +2904,6 @@ dependencies = [
 [[package]]
 name = "freya-cop"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24f8ee2a65f8f41b5df1ae9eeced0dc950f910e67fa530aa82a9ff0dfddd0846"
 dependencies = [
  "async-channel",
  "base64 0.22.1",

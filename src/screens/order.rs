@@ -157,7 +157,17 @@ impl OpenOrder {
                 expires_at: payment.expires_at,
                 status: ReceivingStatus::Waiting,
             });
-        let session = CopSession::open(&crate::ark::runtime(), request.uri, request.session, None);
+        let endpoint: freya_cop::EndpointFuture = match cassis {
+            Some(cassis) => cassis.peer_endpoint(&request.uri.endpoint),
+            // Never from an ephemeral key: without the node there is no key to talk from.
+            None => Box::pin(async { Err("this wallet is not on Cassis yet".to_string()) }),
+        };
+        let session = CopSession::open_from(
+            &crate::ark::runtime(),
+            request.uri,
+            request.session,
+            endpoint,
+        );
         if let Some(cassis) = cassis {
             remember(cassis, &session, None);
         }
