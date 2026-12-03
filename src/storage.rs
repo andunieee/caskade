@@ -27,15 +27,10 @@ pub(crate) fn data_dir() -> PathBuf {
 fn default_data_dir() -> PathBuf {
     use crate::state::Network;
 
-    let base = dirs::data_dir()
+    // Each network gets its own keys, servers and Cassis records.
+    dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("caskade");
-    // Each network gets its own keys, servers and Cassis records. Mutinynet keeps the original
-    // directory so existing installs find their wallet after upgrading.
-    match Network::CURRENT {
-        Network::Mutinynet => base,
-        other => base.with_file_name(format!("caskade-{}", other.id())),
-    }
+        .join(format!("caskade-{}", Network::CURRENT.id()))
 }
 
 #[cfg(target_os = "android")]

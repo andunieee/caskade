@@ -42,7 +42,7 @@ pub struct SingleKeyWallet {
 }
 
 impl SingleKeyWallet {
-    /// Uses the first BIP86 receive address, the one the previous BDK wallet handed out first.
+    /// Uses the first BIP86 receive address.
     pub fn new(xpriv: Xpriv, network: bitcoin::Network, esplora: Arc<Esplora>) -> Self {
         let secp = Secp256k1::new();
         let coin = if network == bitcoin::Network::Bitcoin {

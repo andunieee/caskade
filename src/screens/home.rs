@@ -603,22 +603,9 @@ impl Component for TransactionRow {
                 }
                 cassis.as_ref()?.order(session)
             });
-        // Orders saved before their metadata was kept fall back to what their URI said.
-        let known = order
-            .as_ref()
-            .and_then(|o| cassis.as_ref()?.known_uri(&o.uri));
-        let order_name = order
-            .as_ref()
-            .and_then(|o| o.name.clone())
-            .or_else(|| known.as_ref().and_then(|u| u.name.clone()));
-        let order_description = order
-            .as_ref()
-            .and_then(|o| o.description.clone())
-            .or_else(|| known.as_ref().and_then(|u| u.description.clone()));
-        let order_icon = order
-            .as_ref()
-            .and_then(|o| o.icon.clone())
-            .or_else(|| known.as_ref().and_then(|u| u.icon.clone()));
+        let order_name = order.as_ref().and_then(|o| o.name.clone());
+        let order_description = order.as_ref().and_then(|o| o.description.clone());
+        let order_icon = order.as_ref().and_then(|o| o.icon.clone());
 
         let incoming = tx.amount_sat > 0;
         let failed = tx

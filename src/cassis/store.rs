@@ -52,10 +52,9 @@ pub struct RouteHop {
 }
 
 impl RouteHop {
-    /// The router's key. Earlier versions kept it as `<pk=hex>`.
+    /// The router's key.
     pub fn router_key(&self) -> Option<XOnlyPubKey> {
-        let hex = self.node.trim_start_matches("<pk=").trim_end_matches('>');
-        hex.parse().ok()
+        self.node.parse().ok()
     }
 
     /// The name the router published, or else the one made up from its key.
@@ -100,11 +99,9 @@ pub struct Payment {
     /// What the invoice is for.
     pub amount_sat: u64,
     /// What was locked to pay it, routing fees included. Zero for received payments.
-    #[serde(default)]
     pub locked_sat: u64,
     pub description: Option<String>,
     /// The invoice the payment is for, as it was received.
-    #[serde(default)]
     pub invoice: Option<StoredInvoice>,
     /// Who it is paid to or received from, as the server called itself.
     pub peer: Option<String>,
@@ -114,25 +111,18 @@ pub struct Payment {
     pub error: Option<String>,
     pub created_at: u64,
     pub expires_at: u64,
-    #[serde(default)]
     pub settled_at: Option<u64>,
     /// The Ark transaction that locked it (sent) or claimed it (received).
-    #[serde(default)]
     pub txid: Option<String>,
     /// The Ark transaction that took a failed payment back.
-    #[serde(default)]
     pub refund_txid: Option<String>,
     /// When the HTLC a sent payment locked can be taken back, if the payee never claims it.
-    #[serde(default)]
     pub refund_at: Option<u64>,
     /// The route it was sent over: empty when it was direct, or never got one.
-    #[serde(default)]
     pub route: Vec<RouteHop>,
     /// The position in `route` of the hop a failed payment stopped at, when a hop is to blame.
-    #[serde(default)]
     pub failed_hop: Option<u32>,
     /// What the failed hop did.
-    #[serde(default)]
     pub hop_error: Option<String>,
     /// The hops attempts to pay it failed at, which the next attempt routes around.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -184,15 +174,12 @@ pub struct Order {
     /// What the server calls itself, else what the URI said.
     pub name: Option<String>,
     /// What the server says it does.
-    #[serde(default)]
     pub description: Option<String>,
     /// The URL of its icon, as the server gave it.
-    #[serde(default)]
     pub icon: Option<String>,
     pub last_opened: u64,
     /// The server said its URI starts one flow only (`single_use`): scanning it again reopens
     /// this one.
-    #[serde(default)]
     pub single_use: bool,
 }
 
@@ -203,10 +190,8 @@ pub struct Order {
 pub struct KnownUri {
     pub uri: String,
     /// What the user named it, over what the server calls itself.
-    #[serde(default)]
     pub label: Option<String>,
     /// The user took it off the list. Opening it again puts it back.
-    #[serde(default)]
     pub hidden: bool,
     pub name: Option<String>,
     pub description: Option<String>,
@@ -227,11 +212,8 @@ pub struct Snapshot {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Contents {
-    #[serde(default)]
     payments: Vec<Payment>,
-    #[serde(default)]
     orders: Vec<Order>,
-    #[serde(default)]
     uris: Vec<KnownUri>,
 }
 
@@ -250,7 +232,7 @@ pub struct Store {
 
 impl Store {
     pub fn load(file: String) -> Self {
-        let mut contents = storage::read(&file)
+        let contents = storage::read(&file)
             .and_then(|text| match serde_json::from_str(&text) {
                 Ok(contents) => Some(contents),
                 Err(e) => {
@@ -259,9 +241,6 @@ impl Store {
                 }
             })
             .unwrap_or_default();
-        // URIs learned before their server's icon, description or name was kept take them from
-        // the flows saved for the same URI.
-        backfill(&mut contents);
         let snapshots = match file.rsplit_once('/') {
             Some((dir, _)) => format!("{dir}/orders"),
             None => "orders".to_string(),
@@ -486,37 +465,6 @@ impl Store {
     }
 }
 
-/// Fills what a remembered URI lacks with what its most recent flows said of it.
-fn backfill(contents: &mut Contents) {
-    fn newest<'a>(
-        orders: &'a [Order],
-        uri: &str,
-        field: impl Fn(&'a Order) -> Option<&'a String>,
-    ) -> Option<String> {
-        orders
-            .iter()
-            .filter(|o| o.uri == uri && field(o).is_some())
-            .max_by_key(|o| o.last_opened)
-            .and_then(|o| field(o))
-            .cloned()
-    }
-
-    for known in &mut contents.uris {
-        known.name = known
-            .name
-            .take()
-            .or_else(|| newest(&contents.orders, &known.uri, |o| o.name.as_ref()));
-        known.description = known
-            .description
-            .take()
-            .or_else(|| newest(&contents.orders, &known.uri, |o| o.description.as_ref()));
-        known.icon = known
-            .icon
-            .take()
-            .or_else(|| newest(&contents.orders, &known.uri, |o| o.icon.as_ref()));
-    }
-}
-
 fn learn(uris: &mut Vec<KnownUri>, uri: KnownUri) {
     match uris.iter_mut().find(|u| u.uri == uri.uri) {
         Some(known) => {
@@ -590,14 +538,12 @@ mod tests {
         // The generator's x coordinate, a valid key.
         let g = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
         let key: XOnlyPubKey = g.parse().unwrap();
-        let mut old = RouteHop {
-            node: format!("<pk={g}>"),
+        let plain = RouteHop {
+            node: g.into(),
             ..hop(0, 0)
         };
-        assert_eq!(old.router_key(), Some(key));
-        old.node = g.into();
-        assert_eq!(old.router_key(), Some(key));
-        assert_eq!(old.router_name(), routing::autoname(&key));
+        assert_eq!(plain.router_key(), Some(key));
+        assert_eq!(plain.router_name(), routing::autoname(&key));
     }
 
     fn known(uri: &str, last_opened: u64) -> KnownUri {
@@ -645,46 +591,6 @@ mod tests {
         assert_eq!(list[0].description.as_deref(), Some("Free test sats"));
         assert_eq!(
             list[0].icon.as_deref(),
-            Some("data:image/svg+xml,%3Csvg%2F%3E")
-        );
-    }
-
-    #[test]
-    fn backfills_uris_from_the_latest_flow_with_metadata() {
-        let mut contents = Contents {
-            orders: vec![
-                Order {
-                    session: "old".into(),
-                    uri: "cop://a".into(),
-                    name: None,
-                    description: None,
-                    icon: None,
-                    last_opened: 1,
-                    single_use: false,
-                },
-                Order {
-                    session: "new".into(),
-                    uri: "cop://a".into(),
-                    name: Some("Faucet".into()),
-                    description: Some("Free test sats".into()),
-                    icon: Some("data:image/svg+xml,%3Csvg%2F%3E".into()),
-                    last_opened: 2,
-                    single_use: false,
-                },
-            ],
-            uris: vec![known("cop://a", 2)],
-            ..Default::default()
-        };
-
-        backfill(&mut contents);
-
-        assert_eq!(contents.uris[0].name.as_deref(), Some("Faucet"));
-        assert_eq!(
-            contents.uris[0].description.as_deref(),
-            Some("Free test sats")
-        );
-        assert_eq!(
-            contents.uris[0].icon.as_deref(),
             Some("data:image/svg+xml,%3Csvg%2F%3E")
         );
     }

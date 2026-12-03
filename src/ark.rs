@@ -186,10 +186,8 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
             .ok()
             .and_then(|list| list.iter().filter_map(|contract| contract.key_index).max())
             .map_or(0, |index| index.saturating_add(1));
-        // A store with no marker may have been created before contracts were persisted, or a
-        // restore may have been interrupted: scan again. Once done, the store is enough.
-        let restore = storage::read(&restored).is_none()
-            || stored.map(|list| list.is_empty()).unwrap_or(true);
+        // Restore runs once per wallet; the marker says it finished.
+        let restore = storage::read(&restored).is_none();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
