@@ -102,7 +102,7 @@ impl Component for SendScreen {
     fn render(&self) -> impl IntoElement {
         let wallet = use_wallet();
         let manual = use_state(String::new);
-        let error = use_state(|| None::<String>);
+        let mut error = use_state(|| None::<String>);
         let resolving = use_state(|| false);
         let pending_order = use_pending_order();
         let network = Network::CURRENT;
@@ -146,12 +146,13 @@ impl Component for SendScreen {
                             .expanded()
                             .width(Size::fill())
                             .filled()
-                            .on_press(move |_| match Clipboard::get() {
-                                Ok(text) => opener.open(&text, false),
-                                Err(_) => {
-                                    let mut error = error;
-                                    error.set(Some("Clipboard is empty".to_string()))
-                                }
+                            .on_press(move |_| {
+                                spawn(async move {
+                                    match Clipboard::get_text().await {
+                                        Ok(text) => opener.open(&text, false),
+                                        Err(_) => error.set(Some("Clipboard is empty".to_string())),
+                                    }
+                                });
                             })
                             .child(
                                 rect()

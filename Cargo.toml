@@ -16,13 +16,13 @@ mainnet = []
 regtest = []
 
 [dependencies]
-freya = { version = "0.6.0-alpha.1", features = [
+freya = { version = "0.6.0-alpha.3", features = [
   "router",
   "material-design",
   "icons-lucide",
   "engine",
 ] }
-freya-winit = "0.6.0-alpha.1"
+freya-winit = "0.6.0-alpha.3"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 async-io = "2"
 log = "0.4"
@@ -43,10 +43,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 rand = "0.8"
 anyhow = "1"
 jiff = "0.2"
-freya-hypereffect = "0.2.3"
-freya-cop = "0.3.0"
+freya-hypereffect = "0.3.0"
+freya-cop = "0.4.0"
 iroh = "1.0.3"
-hypereffect = "0.7.0"
+hypereffect = "0.8.0"
 base64 = "0.22"
 cassis-core = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130" }
 cassis-networks = { git = "https://github.com/andunieee/cassis", rev = "6ceb805597c0b7fa7c364c4bed516cd97a8eb130", features = ["arkade"] }
@@ -81,7 +81,7 @@ android_logger = "0.15"
 openssl = { version = "0.10", features = ["vendored"] }
 jni = "0.22"
 # Already built by Freya; its events hand the soft keyboard's text to inputs.
-freya-core = "=0.6.0-alpha.1"
+freya-core = "=0.6.0-alpha.3"
 rqrr = { version = "0.11", default-features = false }
 winit = { version = "0.30.12", features = ["android-native-activity", "rwh_06"] }
 
@@ -95,10 +95,5 @@ name = "caskade"
 path = "src/main.rs"
 
 [dev-dependencies]
-freya-testing = "=0.6.0-alpha.1"
+freya-testing = "=0.6.0-alpha.3"
 rqrr = { version = "0.11", default-features = false }
-
-# freya-cop from the local checkout, which dials from the node's per-peer endpoints, until it is
-# released.
-[patch.crates-io]
-freya-cop = { path = "../freya-cop" }

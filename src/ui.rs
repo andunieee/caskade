@@ -10,8 +10,34 @@ pub const ACCENT: Color = Color::from_rgb(139, 92, 246);
 pub const POSITIVE: Color = Color::from_rgb(76, 200, 120);
 pub const NEGATIVE: Color = Color::from_rgb(235, 95, 95);
 
+/// The theme colors the app uses, read from the active theme.
+#[derive(Clone)]
+pub struct ColorsSheet {
+    pub surface_primary: Color,
+    pub surface_secondary: Color,
+    pub surface_tertiary: Color,
+    pub border: Color,
+    pub info: Color,
+    pub text_primary: Color,
+    pub text_secondary: Color,
+    pub text_placeholder: Color,
+    pub text_inverse: Color,
+}
+
 pub fn palette() -> ColorsSheet {
-    get_theme_or_default().read().colors.clone()
+    let theme = get_theme_or_default();
+    let theme = theme.read();
+    ColorsSheet {
+        surface_primary: theme.color(ColorRole::SurfacePrimary),
+        surface_secondary: theme.color(ColorRole::SurfaceSecondary),
+        surface_tertiary: theme.color(ColorRole::SurfaceTertiary),
+        border: theme.color(ColorRole::Border),
+        info: theme.color(ColorRole::Info),
+        text_primary: theme.color(ColorRole::TextPrimary),
+        text_secondary: theme.color(ColorRole::TextSecondary),
+        text_placeholder: theme.color(ColorRole::TextPlaceholder),
+        text_inverse: theme.color(ColorRole::TextInverse),
+    }
 }
 
 pub fn use_settings() -> State<Settings> {
@@ -384,7 +410,7 @@ pub fn use_fiat() -> Fiat {
 
 /// Copies `text` to the clipboard.
 pub fn copy(text: &str) {
-    let _ = Clipboard::set(text.to_string());
+    Clipboard::set_text_deferred(text.to_string());
 }
 
 /// A small button that copies `text` and briefly shows a check mark.

@@ -8,7 +8,7 @@ use crate::{
     motion::{Appear, use_press},
     screens::*,
     state::Settings,
-    ui::{ACCENT, Memos, POSITIVE, icon, icon_badge, palette, use_fiat, use_settings},
+    ui::{ACCENT, ColorsSheet, Memos, POSITIVE, icon, icon_badge, palette, use_fiat, use_settings},
     wallet::{Status, use_wallet, use_wallet_provider},
 };
 
@@ -28,34 +28,35 @@ const SIDEBAR_WIDTH: f32 = 220.;
 pub fn wallet_theme(dark: bool) -> Theme {
     let mut theme = if dark { dark_theme() } else { light_theme() };
     theme.name = if dark { "dark" } else { "light" };
-    theme.colors = if dark {
-        ColorsSheet {
-            primary: ACCENT,
-            secondary: Color::from_rgb(76, 45, 140),
-            tertiary: Color::from_rgb(124, 77, 230),
-            background: Color::from_rgb(14, 12, 20),
-            surface_primary: Color::from_rgb(46, 42, 60),
-            surface_secondary: Color::from_rgb(30, 27, 42),
-            surface_tertiary: Color::from_rgb(22, 19, 31),
-            border: Color::from_rgb(46, 42, 60),
-            text_secondary: Color::from_rgb(156, 150, 172),
-            text_highlight: ACCENT,
-            ..DARK_COLORS
-        }
+    let colors: Vec<(ColorRole, Color)> = if dark {
+        vec![
+            (ColorRole::Primary, ACCENT),
+            (ColorRole::Secondary, Color::from_rgb(76, 45, 140)),
+            (ColorRole::Tertiary, Color::from_rgb(124, 77, 230)),
+            (ColorRole::Background, Color::from_rgb(14, 12, 20)),
+            (ColorRole::SurfacePrimary, Color::from_rgb(46, 42, 60)),
+            (ColorRole::SurfaceSecondary, Color::from_rgb(30, 27, 42)),
+            (ColorRole::SurfaceTertiary, Color::from_rgb(22, 19, 31)),
+            (ColorRole::Border, Color::from_rgb(46, 42, 60)),
+            (ColorRole::TextSecondary, Color::from_rgb(156, 150, 172)),
+            (ColorRole::TextHighlight, ACCENT),
+        ]
     } else {
-        ColorsSheet {
-            primary: ACCENT,
-            secondary: Color::from_rgb(76, 45, 140),
-            tertiary: Color::from_rgb(124, 77, 230),
-            background: Color::from_rgb(247, 245, 251),
-            surface_primary: Color::from_rgb(231, 226, 242),
-            surface_secondary: Color::WHITE,
-            surface_tertiary: Color::from_rgb(240, 237, 248),
-            text_secondary: Color::from_rgb(110, 103, 130),
-            text_highlight: ACCENT,
-            ..LIGHT_COLORS
-        }
+        vec![
+            (ColorRole::Primary, ACCENT),
+            (ColorRole::Secondary, Color::from_rgb(76, 45, 140)),
+            (ColorRole::Tertiary, Color::from_rgb(124, 77, 230)),
+            (ColorRole::Background, Color::from_rgb(247, 245, 251)),
+            (ColorRole::SurfacePrimary, Color::from_rgb(231, 226, 242)),
+            (ColorRole::SurfaceSecondary, Color::WHITE),
+            (ColorRole::SurfaceTertiary, Color::from_rgb(240, 237, 248)),
+            (ColorRole::TextSecondary, Color::from_rgb(110, 103, 130)),
+            (ColorRole::TextHighlight, ACCENT),
+        ]
     };
+    for (role, color) in colors {
+        theme.set_var(role.key(), color);
+    }
     theme
 }
 
