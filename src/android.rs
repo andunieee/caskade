@@ -3,11 +3,10 @@
 use std::sync::{Mutex, OnceLock};
 
 use freya::prelude::{
-    Code, GlobalContexts, Key, LaunchProxy, Modifiers, NamedKey, Platform, RendererContext,
-    use_side_effect,
+    Code, GlobalContexts, Key, Modifiers, NamedKey, Platform, RendererContext, use_side_effect,
 };
 use freya_core::integration::{ImeEventName, KeyboardEventName, PlatformEvent};
-use freya_winit::renderer::{NativeEvent, NativeWindowEvent, NativeWindowEventAction};
+use freya_winit::{plugins::PluginHandle, renderer::LaunchHandle};
 use futures::channel::oneshot;
 use jni::{
     EnvUnowned, JavaVM, jni_sig, jni_str,
@@ -15,22 +14,20 @@ use jni::{
     strings::JNIStr,
     sys::jint,
 };
-use winit::{
-    event_loop::EventLoopProxy, platform::android::activity::AndroidApp, window::WindowId,
-};
+use winit::{platform::android::activity::AndroidApp, window::WindowId};
 
-static PROXY: OnceLock<EventLoopProxy<NativeEvent>> = OnceLock::new();
+static PROXY: OnceLock<LaunchHandle> = OnceLock::new();
 /// Where the picture the user picks goes, while the picker is open.
 static PICKED: Mutex<Option<oneshot::Sender<Option<Vec<u8>>>>> = Mutex::new(None);
 
-pub fn install_proxy(proxy: EventLoopProxy<NativeEvent>) {
-    let _ = PROXY.set(proxy);
+pub fn install_proxy(handle: LaunchHandle) {
+    let _ = PROXY.set(handle);
 }
 
 /// Runs `callback` on the renderer thread, where Freya state can be mutated.
 pub fn post_to_ui(callback: impl FnOnce(&mut RendererContext) + 'static) {
-    if let Some(proxy) = PROXY.get() {
-        let _ = LaunchProxy(proxy.clone()).post_callback(callback);
+    if let Some(handle) = PROXY.get() {
+        let _ = handle.post_callback(callback);
     }
 }
 
@@ -78,15 +75,14 @@ pub extern "system" fn Java_dev_caskade_wallet_MainActivity_nativeOnImagePicked(
 
 /// Hands `events` to the focused node, the way winit hands over what an IME types.
 fn send_platform_events(events: impl IntoIterator<Item = PlatformEvent>) {
-    let Some(proxy) = PROXY.get() else {
+    let Some(handle) = PROXY.get() else {
         return;
     };
+    // Android has a single window, and winit gives it this id.
+    let window_id = WindowId::from_raw(0);
+    let plugin = PluginHandle::new(&handle.0);
     for event in events {
-        let _ = proxy.send_event(NativeEvent::Window(NativeWindowEvent {
-            // Android has a single window, and winit gives it this id.
-            window_id: WindowId::dummy(),
-            action: NativeWindowEventAction::PlatformEvent(event),
-        }));
+        plugin.send_platform_event(event, window_id);
     }
 }
 

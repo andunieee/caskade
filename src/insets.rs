@@ -61,8 +61,8 @@ mod platform {
     };
 
     use freya::prelude::{
-        AccessibilityFocusStrategy, AccessibilityId, Platform, PlatformWindow, State, UserEvent,
-        WritableUtils, use_hook, use_state,
+        AccessibilityFocusStrategy, AccessibilityId, Platform, PlatformWindow, State,
+        WindowCommand, WritableUtils, use_hook, use_state,
     };
     use freya_winit::integration::is_ime_role;
 
@@ -99,7 +99,7 @@ mod platform {
                 return;
             };
             if is_ime_role(window.focused_accessibility_node.peek().role()) {
-                window.send(UserEvent::FocusAccessibilityNode(
+                window.send(WindowCommand::FocusAccessibilityNode(
                     AccessibilityFocusStrategy::Node(ROOT),
                 ));
             }
