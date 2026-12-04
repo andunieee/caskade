@@ -147,6 +147,9 @@ struct Inner {
     store: Arc<Store>,
     portal: Arc<Portal>,
     invoice_secret: [u8; 32],
+    /// The wallet's connection to the Ark server, for what the node does not tell of it: the
+    /// dust limit an invoice's amount must clear, say.
+    backend: Backend,
 }
 
 impl PartialEq for Cassis {
@@ -184,6 +187,7 @@ pub async fn open(backend: Backend, server: String, mnemonic: Mnemonic) -> Resul
             store,
             portal: portal.clone(),
             invoice_secret,
+            backend,
         }));
         // Answer the links handed out before, from this wallet.
         portal.serve_for(&cassis);
@@ -562,6 +566,21 @@ impl Cassis {
         Some(tx.at)
     }
 
+    /// The smallest amount an invoice can ask for: below the operator's dust limit no wallet could
+    /// lock an HTLC for it, so the invoice could never be paid.
+    async fn minimum_invoice_sat(&self) -> Result<u64, String> {
+        let backend = self.0.backend.clone();
+        on_runtime(async move {
+            backend
+                .client()
+                .server_info()
+                .await
+                .map(|info| info.dust.to_sat())
+                .map_err(|e| format!("could not read the server's dust limit: {e}"))
+        })
+        .await
+    }
+
     /// An invoice for `amount_sat` the wallet keeps no record of: its metadata brings its terms
     /// back with the payment, see [`invoice`].
     async fn issue_invoice(
@@ -572,6 +591,12 @@ impl Cassis {
         peer: Option<String>,
         note: Option<String>,
     ) -> Result<Invoice, String> {
+        let minimum = self.minimum_invoice_sat().await?;
+        if amount_sat < minimum.max(1) {
+            return Err(format!(
+                "The smallest invoice is {minimum} sats, the server's dust limit."
+            ));
+        }
         let inner = &self.0;
         let expires_at = unix_now() + expires_in.unwrap_or(15 * 60).clamp(60, 24 * 3600);
         let (metadata, preimage) = invoice::issue(
@@ -825,6 +850,12 @@ impl Cassis {
         let cassis = self.clone();
         on_runtime(async move {
             let inner = &cassis.0;
+            let minimum = cassis.minimum_invoice_sat().await?;
+            if amount_sat < minimum.max(1) {
+                return Err(format!(
+                    "The smallest invoice is {minimum} sats, the server's dust limit."
+                ));
+            }
             let expires_at = unix_now() + 15 * 60;
             // The node keeps the invoice and its preimage, and claims the payment when it comes.
             let invoice = inner

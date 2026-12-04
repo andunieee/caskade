@@ -53,21 +53,46 @@ impl Component for ReceiveScreen {
         let colors = palette();
 
         let typed = amount_text.read().trim().to_string();
+        // Below the operator's dust limit no HTLC could be locked for the invoice, so it could
+        // never be paid. The pay screen works to the same floor.
+        let minimum = snapshot.as_ref().map_or(0, |s| s.server.dust_sat);
+        let below_minimum = || {
+            Some(format!(
+                "Minimum is {}",
+                format_amount(minimum as i64, unit)
+            ))
+        };
         let (amount, amount_error) = if in_fiat() {
             match parse_fiat(&typed, currency) {
-                Some(value) => ((value > 0.).then_some(Amount::Fiat(value, currency)), None),
-                None if currency == Currency::Jpy => (None, Some("Enter a whole number of yen")),
-                None => (None, Some("Enter an amount, up to 2 decimals")),
+                Some(value) if value > 0. => {
+                    let sats = fiat
+                        .price
+                        .map(|price| (value / price * 100_000_000.).round() as u64);
+                    if sats.is_some_and(|sats| sats < minimum) {
+                        (None, below_minimum())
+                    } else {
+                        (Some(Amount::Fiat(value, currency)), None)
+                    }
+                }
+                Some(_) => (None, None),
+                None if currency == Currency::Jpy => {
+                    (None, Some("Enter a whole number of yen".to_string()))
+                }
+                None => (None, Some("Enter an amount, up to 2 decimals".to_string())),
             }
         } else {
             match parse_amount(&typed, unit) {
+                Some(sats) if sats > 0 && sats < minimum => (None, below_minimum()),
                 Some(sats) => ((sats > 0).then_some(Amount::Sats(sats)), None),
                 None => (
                     None,
-                    Some(match unit {
-                        Unit::Sats => "Enter a whole number of sats",
-                        Unit::Btc => "Enter an amount in BTC, up to 8 decimals",
-                    }),
+                    Some(
+                        match unit {
+                            Unit::Sats => "Enter a whole number of sats",
+                            Unit::Btc => "Enter an amount in BTC, up to 8 decimals",
+                        }
+                        .to_string(),
+                    ),
                 ),
             }
         };
@@ -85,7 +110,7 @@ impl Component for ReceiveScreen {
             reuse: reusable,
         };
 
-        let amount_status = match (amount_error, amount) {
+        let amount_status = match (amount_error.as_deref(), amount) {
             (Some(error), _) => Some(error.to_string()),
             (None, None) if in_fiat() => Some(format!(
                 "Payer enters {currency}, converted at payment time"

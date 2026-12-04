@@ -220,6 +220,7 @@ impl Portal {
             send,
             session: String::new(),
             page: None,
+            minimum: 0,
             watcher: None,
         };
         if let Err(error) = flow.run(recv).await {
@@ -264,6 +265,11 @@ impl Portal {
         self.wallet()?
             .issue_invoice(amount_sat, ask.description.clone(), None, None, note)
             .await
+    }
+
+    /// The smallest amount an invoice can ask for, from the wallet's server.
+    async fn minimum_invoice_sat(&self) -> Result<u64, String> {
+        self.wallet()?.minimum_invoice_sat().await
     }
 
     fn session(&self, id: &str) -> Option<Session> {
@@ -437,6 +443,8 @@ struct Flow {
     session: String,
     /// The page the payer was last sent.
     page: Option<vtree::Node>,
+    /// The smallest amount its invoices may ask for, once the server has said.
+    minimum: u64,
     /// Tells when the last invoice sent is paid.
     watcher: Option<tokio::task::JoinHandle<()>>,
 }
@@ -458,7 +466,7 @@ impl Flow {
     }
 
     async fn redraw(&mut self, ask: &Ask, status: Status) -> Result<(), String> {
-        let new = page(ask, &status);
+        let new = page(ask, &status, self.minimum);
         let messages = match &self.page {
             Some(old) => vtree::diff(old, &new),
             None => vtree::render(&new),
@@ -545,6 +553,10 @@ impl Flow {
             }
             // Custom amount: ask how much, then send the invoice for it.
             None => {
+                self.minimum = match self.portal.minimum_invoice_sat().await {
+                    Ok(minimum) => minimum,
+                    Err(error) => return self.fail(error, &mut lines).await,
+                };
                 let (paid_tx, mut paid_rx) = tokio::sync::mpsc::unbounded_channel();
                 let mut signals = json!({"pay": {"amount": "", "note": ""}});
                 // The rate the page shows the payer's fiat in sats at, as they type.
@@ -639,6 +651,17 @@ impl Flow {
             };
             return self.redraw(ask, Status::Error(hint)).await;
         };
+        if sats < self.minimum.max(1) {
+            return self
+                .redraw(
+                    ask,
+                    Status::Error(format!(
+                        "The smallest amount is {} sats, the server's dust limit.",
+                        self.minimum
+                    )),
+                )
+                .await;
+        }
         let note = ask
             .note
             .then(|| note_of(action.signal("pay.note")))
@@ -712,7 +735,7 @@ const IN_SATS: &str = "string(s.pay.amount).replace(',', '.').matches('^[0-9]*[.
     : ''";
 
 /// The page of a custom amount flow.
-fn page(ask: &Ask, status: &Status) -> vtree::Node {
+fn page(ask: &Ask, status: &Status, minimum: u64) -> vtree::Node {
     let status = match status {
         Status::None => None,
         Status::Error(error) => Some(notice("status").variant("failure").text(error.as_str())),
@@ -764,6 +787,7 @@ fn page(ask: &Ask, status: &Status) -> vtree::Node {
                 })
                 .bind("pay.amount"),
         )
+        .children((minimum > 0).then(|| text("minimum").text(format!("At least {minimum} sats."))))
         .children(ask.currency.map(|_| text("sats").text(cel(IN_SATS))))
         .children(ask.note.then(|| {
             input("note")
