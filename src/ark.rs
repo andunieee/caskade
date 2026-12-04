@@ -17,7 +17,7 @@ use ark_client::{
     TxStatus, wallet::OnchainWallet,
 };
 use ark_core::{
-    ArkAddress, BoardingOutput as ArkBoardingOutput, DEFAULT_DERIVATION_PATH, ExplorerUtxo,
+    ArkAddress, BoardingOutput as ArkBoardingOutput, ExplorerUtxo,
     contract::{BoardingContract, ContractState, ContractType, SpendPathKind},
     history,
     send::SendReceiver,
@@ -165,14 +165,27 @@ impl PartialEq for Backend {
     }
 }
 
+/// Where the Ark keys come from: BIP86's receive chain, `m/86'/coin'/0'/0/*`, as in Arkade's own
+/// wallet, so its phrases restore here. Its first key is also the on-chain wallet's.
+fn key_path(network: bitcoin::Network) -> DerivationPath {
+    let coin = if network == bitcoin::Network::Bitcoin {
+        0
+    } else {
+        1
+    };
+    DerivationPath::from_str(&format!("m/86'/{coin}'/0'/0")).expect("valid derivation path")
+}
+
 pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Backend, String> {
     on_runtime(async move {
         let network = config.network.bitcoin();
         let xpriv = Xpriv::new_master(network, &mnemonic.to_seed("")).map_err(describe)?;
 
         // The contract and VTXO stores sit next to the wallet's other files, under a directory
-        // named after a hash of the phrase so another wallet never opens them.
-        let tag = bitcoin::hashes::sha256::Hash::hash(format!("caskade/ark/{mnemonic}").as_bytes());
+        // named after a hash of the phrase so another wallet never opens them. The keys' path is in
+        // it too: the ones from before BIP86 keep their own stores, and this one restores afresh.
+        let tag =
+            bitcoin::hashes::sha256::Hash::hash(format!("caskade/ark/bip86/{mnemonic}").as_bytes());
         let tag = tag.to_string();
         let dir = storage::data_dir().join("ark").join(&tag[..16]);
         let contracts = SqliteContractStore::new(dir.join("contracts.sqlite")).map_err(describe)?;
@@ -205,11 +218,7 @@ pub async fn connect(config: ConnectionConfig, mnemonic: Mnemonic) -> Result<Bac
             ..Default::default()
         };
 
-        let key_provider = Bip32KeyProvider::new_with_index(
-            xpriv,
-            DerivationPath::from_str(DEFAULT_DERIVATION_PATH).expect("valid derivation path"),
-            start_index,
-        );
+        let key_provider = Bip32KeyProvider::new_with_index(xpriv, key_path(network), start_index);
         let client = OfflineClient::with_discoverable_key_provider(
             client_config,
             Arc::new(key_provider),
@@ -1421,7 +1430,7 @@ impl Inner {
     /// Derives the wallet key with the given x-only public key, looking at `hint` first.
     fn keypair_for(&self, pk: bitcoin::XOnlyPublicKey, hint: Option<u32>) -> Option<Keypair> {
         let secp = Secp256k1::new();
-        let base = DerivationPath::from_str(DEFAULT_DERIVATION_PATH).ok()?;
+        let base = key_path(self.network);
         let derive = |index: u32| {
             let path = base.extend([ChildNumber::Normal { index }]);
             let key = self.xpriv.derive_priv(&secp, &path).ok()?;
