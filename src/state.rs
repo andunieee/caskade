@@ -113,6 +113,19 @@ impl Network {
             Network::Regtest => "http://localhost:3000/api",
         }
     }
+
+    /// The nostr relays routes are read from, until the user picks their own.
+    pub fn default_relays(self) -> &'static [&'static str] {
+        match self {
+            Network::Mainnet => &["wss://nostr.wine"],
+            Network::Mutinynet | Network::Regtest => &[
+                "wss://nos.lol",
+                "wss://relay.ditto.pub",
+                "wss://relay.primal.net",
+                "wss://relay.damus.io",
+            ],
+        }
+    }
 }
 
 impl fmt::Display for Network {
@@ -157,7 +170,8 @@ impl Settings {
         Self {
             currency: Currency::Usd,
             unit: Unit::Sats,
-            relays: crate::cassis::DEFAULT_RELAYS
+            relays: Network::CURRENT
+                .default_relays()
                 .iter()
                 .map(|r| (*r).to_string())
                 .collect(),

@@ -38,14 +38,6 @@ use store::{
     StoredInvoice,
 };
 
-/// The nostr relays routes are read from, until the user picks their own.
-pub const DEFAULT_RELAYS: &[&str] = &[
-    "wss://nos.lol",
-    "wss://relay.ditto.pub",
-    "wss://relay.primal.net",
-    "wss://nostr.wine",
-];
-
 /// A relay as typed, as a `wss://` URL. A bare host gets `wss://`; any scheme but `ws` and `wss`
 /// is not a relay.
 pub fn normalize_relay(relay: &str) -> Option<String> {
