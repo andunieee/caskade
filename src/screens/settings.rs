@@ -266,7 +266,7 @@ impl Component for IdentitySettings {
                 rect()
                     .horizontal()
                     .width(Size::fill())
-                    .content(Content::flex())
+                    .content(Content::wrap_spacing(12.))
                     .cross_align(Alignment::center())
                     .spacing(12.)
                     .padding((12., 0.))
@@ -280,7 +280,13 @@ impl Component for IdentitySettings {
                         )
                         .into_element(),
                     })
-                    .child(label().width(Size::flex(1.)).text("Picture"))
+                    .child(
+                        rect().spacing(8.).child(label().text("Name")).child(
+                            Input::new(name)
+                                .width(Size::px(220.))
+                                .placeholder("Your name"),
+                        ),
+                    )
                     .child(if busy() {
                         CircularLoader::new().size(22.).into_element()
                     } else {
@@ -313,19 +319,6 @@ impl Component for IdentitySettings {
                     .padding((0., 0., 8., 0.))
                     .child(banner(e, NEGATIVE))
             }))
-            .child(divider())
-            .child(
-                rect()
-                    .width(Size::fill())
-                    .spacing(8.)
-                    .padding((12., 0.))
-                    .child(label().text("Name"))
-                    .child(
-                        Input::new(name)
-                            .width(Size::fill())
-                            .placeholder("Your name"),
-                    ),
-            )
     }
 }
 
