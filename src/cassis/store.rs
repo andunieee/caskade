@@ -259,8 +259,18 @@ impl Store {
     }
 
     fn change(&self, edit: impl FnOnce(&mut Contents)) {
+        self.change_if(|c| {
+            edit(c);
+            true
+        });
+    }
+
+    /// Edits the contents, and saves them if `edit` says it changed them. Returns what it said.
+    fn change_if(&self, edit: impl FnOnce(&mut Contents) -> bool) -> bool {
         let mut contents = self.lock();
-        edit(&mut contents);
+        if !edit(&mut contents) {
+            return false;
+        }
         match serde_json::to_string(&*contents) {
             Ok(text) => {
                 if let Err(e) = storage::write_private(&self.file, &text) {
@@ -269,6 +279,7 @@ impl Store {
             }
             Err(e) => log::warn!("could not encode {}: {e}", self.file),
         }
+        true
     }
 
     /// Changes each time a payment is added or edited.
@@ -303,18 +314,24 @@ impl Store {
         self.payments_changed.send_replace(());
     }
 
-    /// Edits the payment with `payment_hash`, if there is one.
+    /// Edits the payment with `payment_hash`, if there is one. Watchers only hear of edits that
+    /// change it, as each one they hear of refreshes the wallet.
     pub fn update(&self, payment_hash: &str, edit: impl FnOnce(&mut Payment)) {
-        self.change(|c| {
-            if let Some(payment) = c
+        let changed = self.change_if(|c| {
+            let Some(payment) = c
                 .payments
                 .iter_mut()
                 .find(|p| p.payment_hash == payment_hash)
-            {
-                edit(payment);
-            }
+            else {
+                return false;
+            };
+            let before = payment.clone();
+            edit(payment);
+            *payment != before
         });
-        self.payments_changed.send_replace(());
+        if changed {
+            self.payments_changed.send_replace(());
+        }
     }
 
     /// The order flows, most recently opened first.

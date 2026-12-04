@@ -4,6 +4,7 @@ use freya::{icons::lucide, prelude::*, router::*};
 
 use crate::{
     ark::{HistoryEntry, TxKind},
+    cassis::store::PaymentStatus,
     format::format_amount,
     motion::{Appear, use_press},
     screens::*,
@@ -204,11 +205,30 @@ impl Component for Shell {
     }
 }
 
-/// Whether `entry` brought money in, and only just.
+/// Whether `entry` brought money in, and only just. An invoice waiting to be paid brought
+/// nothing yet.
 fn arrived(entry: &HistoryEntry, now: i64) -> bool {
     matches!(entry.kind, TxKind::Ark | TxKind::Boarding)
         && entry.amount_sat > 0
+        && !awaited(entry)
         && entry.time.is_none_or(|t| now - t < TOAST_RECENT_SECS)
+}
+
+/// Whether `entry` is a Cassis invoice not paid, waiting or expired.
+fn awaited(entry: &HistoryEntry) -> bool {
+    entry
+        .cassis
+        .as_ref()
+        .is_some_and(|c| !c.refund && c.status != PaymentStatus::Done)
+}
+
+/// What tells incoming payments apart for the toast. A Cassis payment moves from an entry of its
+/// own to the transaction that claims it, so it goes by its payment hash.
+fn arrival_key(entry: &HistoryEntry) -> &str {
+    match &entry.cassis {
+        Some(c) if !c.refund => &c.payment_hash,
+        _ => &entry.txid,
+    }
 }
 
 /// The incoming payments a toast tells about.
@@ -243,17 +263,18 @@ impl Component for ArrivalToast {
                 return;
             };
             let now = jiff::Timestamp::now().as_second();
+            // An invoice still waiting is not seen yet, so that its payment shows when it comes.
             let incoming: HashSet<String> = snapshot
                 .history
                 .iter()
-                .filter(|e| e.amount_sat > 0)
-                .map(|e| e.txid.clone())
+                .filter(|e| e.amount_sat > 0 && !awaited(e))
+                .map(|e| arrival_key(e).to_string())
                 .collect();
             let fresh: Vec<HistoryEntry> = match &*seen.peek() {
                 Some(seen) => snapshot
                     .history
                     .iter()
-                    .filter(|e| !seen.contains(&e.txid) && arrived(e, now))
+                    .filter(|e| !seen.contains(arrival_key(e)) && arrived(e, now))
                     .cloned()
                     .collect(),
                 None => Vec::new(),
